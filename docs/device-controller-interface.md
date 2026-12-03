@@ -205,7 +205,7 @@ absent optional fields take prior/default behaviour.
 | `pending` | `pairing?` | Not admitted: the device is unapproved, or with `pairing:true` its pairing request is recorded and waiting for an admin. Keep redialling within the window; an approval admits the next dial |
 | `leds` | `leds[]`, `listening?` | One LED frame; `listening:true` marks the listening ring so the direction overlay keys off it |
 | `led_anim` | `{pattern, colors, periodMs, ttlSec}` | Local animation spec; sent only if `led_anim` |
-| `mic_start` | `lock_mic?` | Start mic stream. `lock_mic:false`/absent = always-on ungated wake stream; `true` = bounded, VAD-gated turn |
+| `mic_start` | `lock_mic?`, `follow_up_seconds?` | Start mic stream. `lock_mic:false`/absent = always-on ungated wake stream; `true` = bounded, VAD-gated turn. Set `follow_up_seconds` only for a private follow-up on firmware advertising `follow_up_wait`. |
 | `mic_stop` | — | Stop the mic stream. Under private listening it ends a bounded turn but **not** a session (only `listen_close` does, by id) and **not** local listening, which is what hears a barge-in |
 | `listen_ack` | `session` | A private-listening wake was taken; stops the device's 3s ack clock |
 | `listen_close` | `session`, `reason` | End that session. Ignored if it is not the open one |
@@ -269,6 +269,7 @@ Mic stream shapes (`device/CLAUDE.md`, Device audio pipeline):
 - **Bounded turn stream** (`lock_mic:true`) is VAD-gated with a preroll ring,
   ends with a `0x04` sentinel when the gate closes after speech, and ends with
   `0x05` if no speech arrived within the timeout.
+- **Configured follow-up** (`lock_mic:true`, `follow_up_seconds` between 5 and 15 in private listening) replaces the no-speech deadline for this turn only. The device ends the stream on silence, mute, cancellation, data-link loss, or the hard limit of the wait plus 15 seconds. The stream is not resumed after reconnect. Absent or invalid settings retain the usual turn deadline.
 - **Private listening** (`owwOnDevice=on`, device announces `oww_local_only`,
   controller announces `listen_session`): the always-on stream still runs, but
   on the device only — it feeds the local scorer and sends nothing. A wake

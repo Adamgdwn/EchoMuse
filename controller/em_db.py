@@ -361,6 +361,7 @@ DEFAULT_DEVICE_CONFIG = {
     #
     # emOS only, like the password beside it.
     "consoleTimeoutMin": 0,
+    **em_config_sections.FOLLOW_UP_DEFAULTS,
     # emOS SSH for ONE Echo and its Ed25519 keys; never fleet-inherited
     # (em_config_sections.DEVICE_KEYS), written by POST /api/devices/{id}/ssh.
     "sshEnabled": False,

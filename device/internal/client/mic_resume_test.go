@@ -129,3 +129,22 @@ func TestATurnThatEndsItselfIsNotRestoredAndHandsBack(t *testing.T) {
 		t.Fatal("nothing was told the turn ended, so nothing hands back")
 	}
 }
+
+func TestFollowUpWithoutDataConnectionOnlyRestoresWakeDetection(t *testing.T) {
+	d := newTestClient(t)
+	d.StartFollowUp(15)
+	d.micMu.Lock()
+	defer d.micMu.Unlock()
+	if !d.micWanted || d.micActive || d.micWantedLock {
+		t.Fatal("the new connection should only re-arm unlocked wake detection")
+	}
+}
+
+func TestOutOfRangeFollowUpDoesNotStartMic(t *testing.T) {
+	d := newTestClient(t)
+	d.StartFollowUp(4)
+	d.StartFollowUp(16)
+	if want, active := micIntent(d); want || active {
+		t.Fatal("an invalid wait must not arm a mic stream")
+	}
+}

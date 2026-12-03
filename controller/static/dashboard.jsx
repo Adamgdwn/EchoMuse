@@ -2539,6 +2539,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                 remoteVolumeArcCapable={!device.connected || !!device.remoteVolumeArcCapable}
                 responseLevelCapable={!device.connected || !!device.responseLevelCapable}
                 stockSoundCapable={device.connected && !!device.stockSoundCapable}
+                followUpCapable={device.connected && !!device.followUpCapable}
                 wakeMicCapable={!device.connected || !!device.wakeMicCapable}
                 sendspinCapable={!device.connected || !!device.sendspinCapable}
                 sendspinPanel={device.connected && device.sendspinCapable
@@ -9736,7 +9737,10 @@ Object.entries(CONFIG_SECTIONS).forEach(([sid, keys]) => {
 const STATE_KEYS = ['startupVolume'];
 // Mirror of em_config_sections.DEVICE_KEY_DEFAULTS — one Echo's own, never
 // the fleet's: off unless set on that Echo.
-const DEVICE_KEY_DEFAULTS = { sshEnabled: false, sshAuthorizedKeys: '' };
+const DEVICE_KEY_DEFAULTS = {
+  sshEnabled: false, sshAuthorizedKeys: '',
+  followUpSeconds: 0, followUpClose: "Okay, thank you, we are done",
+};
 
 // Effective config = fleet, with the device's own values layered over it for
 // the sections it overrides. This must FILTER rather than blind-merge
@@ -9885,6 +9889,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                             remoteVolumeArcCapable = true,
                             responseLevelCapable = true,
                             stockSoundCapable = false,
+                            followUpCapable = false,
                             wakeMicCapable = true,
                             sendspinCapable = true, sendspinPanel = null,
                             bleConnectCapable = true, blePanel = null,
@@ -10184,6 +10189,31 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
         </StageAdvanced>
         )}
       </Stage>
+
+      {scoped && (
+        <Stage title="Follow-up conversation"
+          desc={followUpCapable
+            ? "Requires wake-word detection On the Echo. Teach your closing phrase to Home Assistant if you use Speech-to-Phrase."
+            : "Connect an Echo with follow-up-capable firmware to change these settings."}>
+          <Toggle label="Listen again after a reply"
+            disabled={disabled || !followUpCapable}
+            value={(config.followUpSeconds ?? 0) > 0}
+            onChange={enabled => onChange("followUpSeconds", enabled ? 15 : 0)}/>
+          {(config.followUpSeconds ?? 0) > 0 && <>
+            <Slider label="Time to start speaking" value={config.followUpSeconds}
+              min={5} max={15} unit="s" disabled={disabled || !followUpCapable}
+              onChange={seconds => onChange("followUpSeconds", seconds)}/>
+            <label style={{ display: "block", marginTop: "var(--space-4)" }}>
+              Closing phrase
+              <input type="text" maxLength={96}
+                disabled={disabled || !followUpCapable}
+                value={config.followUpClose ?? DEVICE_KEY_DEFAULTS.followUpClose}
+                onChange={event => onChange("followUpClose", event.target.value)}
+                style={{ display: "block", marginTop: "var(--space-2)", width: "100%" }}/>
+            </label>
+          </>}
+        </Stage>
+      )}
 
       {/* 02 WAKE WORD */}
       <Stage n="02" title="Wake word"

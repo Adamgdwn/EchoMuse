@@ -242,7 +242,9 @@ async def meter_at_playback_start(pcm_chunks, on_start):
         await on_start()
 
 
-async def run_streaming_post_turn_playback(device: em_device.Device, pcm_chunks) -> int:
+async def run_streaming_post_turn_playback(
+    device: em_device.Device, pcm_chunks, *, require_completion: bool = False,
+) -> int:
     """
     Play decoded HA TTS while the HTTP response is still arriving.
 
@@ -338,6 +340,8 @@ async def run_streaming_post_turn_playback(device: em_device.Device, pcm_chunks)
                 f"[{device.device_id}] No playback_stats after {timeout:.1f}s — "
                 f"continuing (device drop or pre-v2.9 firmware)"
             )
+        if require_completion and (device.cancel_event.is_set() or not done_task.done()):
+            return 0
         return total_pcm
     finally:
         # See _run_post_turn_playback: the end of audio is what the DEVICE

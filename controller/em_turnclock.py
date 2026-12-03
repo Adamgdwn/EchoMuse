@@ -21,6 +21,20 @@ answered `no_speech` to someone who had spoken clearly. The device had
 captured that audio perfectly and TCP was holding it.
 """
 
+import re
+
+
+def is_closing_phrase(text: str | None, phrase: str) -> bool:
+    """Compare the whole utterance, ignoring case and punctuation."""
+    def words(value: str) -> list[str]:
+        value = value.casefold().replace("’", "'")
+        value = re.sub(r"\bwe're\b", "we are", value)
+        return re.findall(r"[^\W_]+", value.replace("'", ""))
+
+    expected = words(phrase)
+    return bool(expected) and words(text or "") == expected
+
+
 # Seconds of quiet, measured from the first real audio frame, before an
 # accidental wake is closed quietly. Matches the device's own noSpeechTimeout.
 NO_SPEECH_TIMEOUT = 5.0

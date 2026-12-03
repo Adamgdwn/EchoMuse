@@ -211,6 +211,8 @@ class Device:
         # TTS_END (em_earlytts). Read per turn by em_esphome. Config key:
         # streamReply. Off by default.
         self.stream_reply:  bool  = False
+        self.follow_up_seconds = 0
+        self.follow_up_close = ""
         # This turn's captured mic audio, handed from _stream_mic_audio to
         # em_turn_record.persist_turn (which owns the write — it has the rowid the
         # filename is keyed on) and consumed there.
@@ -906,10 +908,23 @@ class Device:
         self.mic_gated = False
         await self.send_control({"type": "mic_start"})
 
-    async def mic_start_turn(self):
+    @property
+    def follow_up_capable(self) -> bool:
+        return "follow_up_wait" in (self.capabilities or [])
+
+    @property
+    def active_follow_up_seconds(self) -> int:
+        if self.follow_up_capable and self.listen_view.state == em_listen.STATE_LOCAL:
+            return self.follow_up_seconds
+        return 0
+
+    async def mic_start_turn(self, follow_up_seconds: int = 0):
         """Start mic for a voice turn — signals device to lock the best directional mic."""
         self.mic_gated = True
-        await self.send_control({"type": "mic_start", "lock_mic": True})
+        message = {"type": "mic_start", "lock_mic": True}
+        if follow_up_seconds and self.follow_up_capable:
+            message["follow_up_seconds"] = follow_up_seconds
+        await self.send_control(message)
 
     async def mic_stop(self):
         await self.send_control({"type": "mic_stop"})

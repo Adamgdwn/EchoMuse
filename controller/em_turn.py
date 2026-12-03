@@ -258,6 +258,10 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                     await device.mic_stop()
 
                 try:
+                    if getattr(device, "active_follow_up_seconds", 0):
+                        return await em_playback.run_streaming_post_turn_playback(
+                            device, pcm_chunks, require_completion=True
+                        )
                     return await em_playback.run_streaming_post_turn_playback(
                         device, pcm_chunks
                     )
@@ -301,6 +305,7 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
             turn_label      = trigger_label
             preroll_discard = em_listen.tail_discard(
                 is_wakeword, session is not None, esphome.VOICE_PREROLL_DISCARD)
+            follow_up_seconds = 0
             while True:
                 should_continue = False
                 try:
@@ -310,6 +315,7 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                         post_turn_play=post_turn_play_esphome,
                         trigger_label=turn_label,
                         preroll_discard=preroll_discard,
+                        follow_up_seconds=follow_up_seconds,
                     )
                 finally:
                     # Watcher spans thinking→playback and is owned here:
@@ -377,6 +383,7 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                     device.listening = True
                     await em_leds.leds_listening(device)
                     await em_device.push_device_state(device)
+                    follow_up_seconds = 0
                     turn_label      = "barge-in"
                     # A barge-in the Echo heard itself opened a session
                     # (_private_barge), which starts after the wake word.
@@ -391,7 +398,8 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                     continue
 
                 if should_continue and not device.cancel_event.is_set():
-                    log.info(f"[{device.device_id}] Continuing conversation (HA requested)")
+                    log.info(f"[{device.device_id}] Continuing conversation")
+                    follow_up_seconds = getattr(device, "active_follow_up_seconds", 0)
                     # C2 fix: put the mic stream back before looping —
                     # the finally above just stopped it, and the next
                     # trigger_voice_turn will read from voice_queue,
@@ -406,7 +414,10 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                             private=device.private_listening,
                             enabled=device.wake_word_enabled):
                         await device.mic_stop()
-                        await device.mic_start_turn()
+                        if follow_up_seconds:
+                            await device.mic_start_turn(follow_up_seconds)
+                        else:
+                            await device.mic_start_turn()
                     else:
                         await device.mic_start()
                     # Wake sound (#1095): the mic is open for an answer, with no wake word said.

@@ -246,6 +246,16 @@ whether or not the controller is reachable.
 
 ---
 
+## Follow-up conversation
+
+Open a connected Echo's **Config** tab and enable **Listen again after a reply**. This setting applies to one Echo. It needs follow-up-capable firmware and **On the Echo** wake-word detection. Choose 5–15 seconds to start the next request. The ring shows when the next turn is listening. Speech endpointing and the first wake retain their existing timing.
+
+Say the configured closing phrase to return to wake-word mode. Match the whole phrase and choose wording distinct from device or timer commands. For a Speech-to-Phrase pipeline, add the phrase as a Home Assistant sentence trigger with a short conversation response so the recognizer can transcribe it. Mute or the device's cancel button also closes the active turn. Older firmware and devices with the feature off keep their existing behavior, including follow-ups requested by Home Assistant.
+
+### Optional local forecast example
+
+Use a Home Assistant weather entity and a sentence-triggered automation for “How's the weather today?” Select the current local date from the daily forecast returned by `weather.get_forecasts`. Give a short reply with conditions and any available high and low temperatures. If today's forecast is unavailable, say so. Use the integration's normal background refresh and local Speech-to-Phrase and Piper. The weather integration sends its configured location to its provider. Speech and transcripts stay on the LAN with the local pipeline. [Forecast action](https://www.home-assistant.io/actions/weather.get_forecasts/) · [Sentence triggers](https://www.home-assistant.io/docs/automation/trigger/#sentence-trigger)
+
 ## 02 — Wake word
 
 How the device decides you said the magic word. By default the Dot does this

@@ -1282,6 +1282,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         trace: "em_turn_record.TurnTrace | None" = None,
         preroll_discard: int = VOICE_PREROLL_DISCARD,
         wake_word_phrase: str = "",
+        follow_up_seconds: int = 0,
     ) -> None:
         """
         Execute one voice turn over the live HA connection.
@@ -1394,14 +1395,18 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             # loop itself. If somehow neither HA's VAD-end event nor the
             # device's own sentinel ever arrives, this bounds the damage
             # instead of hanging the turn (and the spinner) indefinitely.
+            stream_limit = max(20, follow_up_seconds + 15)
             try:
                 await asyncio.wait_for(
-                    self._stream_mic_audio(device, preroll_discard=preroll_discard),
-                    timeout=20.0,
+                    self._stream_mic_audio(
+                        device, preroll_discard=preroll_discard,
+                        follow_up_seconds=follow_up_seconds,
+                    ),
+                    timeout=stream_limit,
                 )
             except asyncio.TimeoutError:
                 log.warning(
-                    f"[{self._log_name}] Mic streaming phase hit the 20s hard "
+                    f"[{self._log_name}] Mic streaming phase hit the {stream_limit}s hard "
                     f"cap — forcing end=True to HA and falling through to the "
                     f"TTS wait (HA may already have produced a result)"
                 )
@@ -1658,7 +1663,10 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     pass  # dashboard notification is best-effort
             log.info(f"[{self._log_name}] ESPHome voice turn complete")
 
-    async def _stream_mic_audio(self, device, preroll_discard: int = VOICE_PREROLL_DISCARD) -> None:
+    async def _stream_mic_audio(
+        self, device, preroll_discard: int = VOICE_PREROLL_DISCARD,
+        follow_up_seconds: int = 0,
+    ) -> None:
         """
         Pull PCM frames from device.voice_queue and send them to HA as
         VoiceAssistantAudio messages.
@@ -1830,6 +1838,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 give_up, why = em_turnclock.no_speech_verdict(
                     now=time.monotonic(), turn_start=turn_start,
                     listening_since=listening_since, speech_seen=speech_seen,
+                    first_audio_grace=(follow_up_seconds + 1 if follow_up_seconds
+                                       else em_turnclock.FIRST_AUDIO_GRACE),
                 )
                 if give_up:
                     log.info(
@@ -2622,6 +2632,7 @@ async def trigger_voice_turn(
     post_turn_play,   # async callable(pcm_chunks) -> decoded byte count
     trigger_label: str = "unknown",  # "wakeword(0.522)" or "button" for trace
     preroll_discard: int = VOICE_PREROLL_DISCARD,
+    follow_up_seconds: int = 0,
 ) -> bool:
     """
     Entry point for OWW/button-triggered voice turns in esphome mode.
@@ -2689,9 +2700,18 @@ async def trigger_voice_turn(
         post_turn_play=post_turn_play,
         trace=trace,
         wake_word_phrase=wake_word_phrase,
+        follow_up_seconds=follow_up_seconds,
     )
 
-    return satellite._continue_conversation
+    requested = satellite._continue_conversation
+    if not getattr(device, "active_follow_up_seconds", 0):
+        return requested
+    if em_turnclock.is_closing_phrase(trace.stt_text, device.follow_up_close):
+        return False
+    from_user = (trigger_label.startswith("wakeword")
+                 or trigger_label in {"button", "barge-in", "continuation"})
+    return requested or bool(from_user and trace.outcome == "ok"
+                             and trace.tts_bytes and trace.stt_text)
 
 
 def cancel_voice_turn(device_id: str, abort_ha: bool = False,

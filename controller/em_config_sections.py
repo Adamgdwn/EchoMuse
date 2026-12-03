@@ -104,9 +104,10 @@ FLEET_KEYS: frozenset[str] = frozenset({"controllerEndpoints"})
 # The opposite: keys that are ONLY ever one device's, set on that device by
 # name and never inherited from the fleet, whatever the fleet holds. SSH is
 # remote root on one Echo, so a fleet value must never be able to turn it on
-# everywhere. Written only by POST /api/devices/{id}/ssh; a device without
-# its own value gets DEVICE_KEY_DEFAULTS, which is off.
-DEVICE_KEY_DEFAULTS: dict = {"sshEnabled": False, "sshAuthorizedKeys": ""}
+# everywhere. A device without its own value gets DEVICE_KEY_DEFAULTS.
+# Follow-up settings are written by the normal per-device config endpoint.
+FOLLOW_UP_DEFAULTS = {"followUpSeconds": 0, "followUpClose": "Okay, thank you, we are done"}
+DEVICE_KEY_DEFAULTS: dict = {"sshEnabled": False, "sshAuthorizedKeys": "", **FOLLOW_UP_DEFAULTS}
 DEVICE_KEYS: frozenset[str] = frozenset(DEVICE_KEY_DEFAULTS)
 
 SECTION_IDS: tuple[str, ...] = tuple(SECTIONS)

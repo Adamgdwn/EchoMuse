@@ -35,6 +35,8 @@ FLOAT = "a number"
 BOOL = "true or false"
 STR = "a string"
 FLOAT_LIST = "a list of numbers"
+FOLLOW_UP_WAIT = "0 (off) or an integer from 5 to 15"
+FOLLOW_UP_CLOSE = "a closing phrase of 1 to 96 characters"
 
 KINDS: dict[str, str] = {
     # Decoded by the device (device/internal/config ConfigMessage).
@@ -83,6 +85,8 @@ KINDS: dict[str, str] = {
     "buttonMultiTapMs": INT,
     "wakeArbitrationMs": INT,
     "streamReply": BOOL,
+    "followUpSeconds": FOLLOW_UP_WAIT,
+    "followUpClose": FOLLOW_UP_CLOSE,
     "owwSpeexNs": BOOL,
     "nsAsr": BOOL,
     "saveUtterances": BOOL,
@@ -108,6 +112,10 @@ def fits(kind: str, value) -> bool:
         return isinstance(value, bool)
     if kind == STR:
         return isinstance(value, str)
+    if kind == FOLLOW_UP_WAIT:
+        return type(value) is int and (value == 0 or 5 <= value <= 15)
+    if kind == FOLLOW_UP_CLOSE:
+        return isinstance(value, str) and len(value) <= 96 and any(c.isalnum() for c in value)
     if kind == FLOAT_LIST:
         return isinstance(value, list) and all(_number(x) for x in value)
     raise ValueError(f"unknown kind: {kind}")

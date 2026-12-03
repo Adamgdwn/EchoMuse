@@ -364,7 +364,8 @@ async def _post_device_config(request: web.Request) -> web.Response:
             )
         new_sections = sections_mod.normalise(sections_body)
 
-    in_scope = sections_mod.keys_for(new_sections) | sections_mod.STATE_KEYS
+    in_scope = (sections_mod.keys_for(new_sections) | sections_mod.STATE_KEYS
+                | sections_mod.FOLLOW_UP_DEFAULTS.keys())
 
     # Same replace-not-merge trap as the global endpoint (see em_device_config.dropped_keys),
     # but scoped: only keys that REMAIN in scope can be accidentally dropped.
@@ -372,7 +373,9 @@ async def _post_device_config(request: web.Request) -> web.Response:
     # flagging those would make every legitimate un-override a 409.
     stored = await loop.run_in_executor(None, db.get_device_config, device_id)
     stored_in_scope = {k: v for k, v in stored.items() if k in in_scope}
-    dropped = em_device_config.dropped_keys(body, stored_in_scope)
+    dropped = em_device_config.dropped_keys(
+        body, {k: v for k, v in stored_in_scope.items() if k not in sections_mod.FOLLOW_UP_DEFAULTS}
+    )
     if dropped and not explicit_replace:
         return em_http.error(
             "would_drop_keys",

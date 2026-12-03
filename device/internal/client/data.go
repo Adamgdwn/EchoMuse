@@ -827,6 +827,18 @@ func (d *DataClient) SendBleGatt(payload []byte) bool {
 }
 
 func (d *DataClient) StartMic(lockMic bool) {
+	d.startMic(lockMic, 0)
+}
+
+// StartFollowUp opens one bounded turn and does not restart it after link loss.
+func (d *DataClient) StartFollowUp(seconds int) {
+	if seconds < 5 || seconds > 15 {
+		return
+	}
+	d.startMic(true, time.Duration(seconds)*time.Second)
+}
+
+func (d *DataClient) startMic(lockMic bool, followUp time.Duration) {
 	d.micMu.Lock()
 	defer d.micMu.Unlock()
 	// Recorded BEFORE either early return, so an instruction that cannot be
@@ -835,7 +847,9 @@ func (d *DataClient) StartMic(lockMic bool) {
 	// beat the data connection into existence, which logs "no connection
 	// yet" and then waits for the controller to ask again — 39 seconds on
 	// 2026-08-30's boot.
-	d.micWanted, d.micWantedLock = true, lockMic
+	if followUp == 0 {
+		d.micWanted, d.micWantedLock = true, lockMic
+	}
 	if d.micActive {
 		log.Println("[data] StartMic: already active — ignoring")
 		return
@@ -844,13 +858,22 @@ func (d *DataClient) StartMic(lockMic bool) {
 	conn := d.conn
 	d.connMu.Unlock()
 	if conn == nil {
-		log.Println("[data] StartMic: no connection yet — will start on connect")
+		if followUp > 0 {
+			// The request belonged to the missing connection. Re-arm only
+			// private wake detection when the next connection arrives.
+			d.micWanted, d.micWantedLock = true, false
+		} else {
+			log.Println("[data] StartMic: no connection yet — will start on connect")
+		}
 		return
+	}
+	if followUp > 0 {
+		d.micWanted, d.micWantedLock = false, true
 	}
 	d.micActive = true
 	d.micStopCh = make(chan struct{})
 	d.micConn = conn
-	go d.streamMic(conn, d.micStopCh, lockMic)
+	go d.streamMic(conn, d.micStopCh, lockMic, followUp)
 	log.Println("[data] Mic streaming started")
 }
 
@@ -896,7 +919,7 @@ func (d *DataClient) stopMic() {
 	// mic_stop (or a mute) arriving while the data plane is down must
 	// cancel the intent, or the next connect would restore a stream the
 	// controller has already asked to end.
-	d.micWanted = false
+	d.micWanted, d.micWantedLock = false, false
 	if !d.micActive {
 		return
 	}
@@ -988,6 +1011,11 @@ func (d *DataClient) connect(ctx context.Context, baseURL string) error {
 		if owned {
 			close(d.micStopCh)
 			d.micActive = false
+		}
+		if d.micConn == conn && !d.micWanted && d.micWantedLock {
+			// A follow-up does not survive its socket. On reconnect
+			// the private wake stream is the only standing intent.
+			d.micWanted, d.micWantedLock = true, false
 		}
 		d.micMu.Unlock()
 		// A session's audio rode this connection; it cannot continue on the
@@ -1117,7 +1145,7 @@ func (d *DataClient) connect(ctx context.Context, baseURL string) error {
 // ungated and AGC-free: every period is sent, continuously. Bounded turn
 // streams (lockMic) keep the VAD gate, preroll ring, end-of-speech sentinels,
 // and no-speech timer.
-func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, lockMic bool) {
+func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, lockMic bool, followUp time.Duration) {
 	if d.mic == nil {
 		log.Println("[data] streamMic: no mic")
 		return
@@ -1298,8 +1326,16 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 	// disable a select case at zero runtime cost.
 	var noSpeechTimer *time.Timer
 	var noSpeechTimerC <-chan time.Time
+	var turnLimitC <-chan time.Time
 	if lockMic {
-		noSpeechTimer = time.NewTimer(effectiveNoSpeechTimeout())
+		wait := effectiveNoSpeechTimeout()
+		if followUp > 0 {
+			wait = followUp
+			turnLimit := time.NewTimer(followUp + 15*time.Second)
+			defer turnLimit.Stop()
+			turnLimitC = turnLimit.C
+		}
+		noSpeechTimer = time.NewTimer(wait)
 		defer noSpeechTimer.Stop()
 		noSpeechTimerC = noSpeechTimer.C
 	}
@@ -1307,6 +1343,11 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 	for {
 		select {
 		case <-stopCh:
+			return
+
+		case <-turnLimitC:
+			sendFrame([]byte{frameTypeVADEnd})
+			endedItself = true
 			return
 
 		case <-noSpeechTimerC:

@@ -174,11 +174,8 @@ def test_the_wake_listener_honours_the_picker():
 
 def test_the_wake_stream_does_not_come_up_with_the_wake_word_off():
     """`Device.mic_start` is the one gate; `mic_start_turn` (an HA-initiated turn) is not gated."""
-    src = _sources.all_source()
-    start = _block(src, "    async def mic_start(self):", "    async def mic_start_turn(self):")
-    assert "wake_word_enabled" in start
-    turn = _block(src, "    async def mic_start_turn(self):", "    async def mic_stop(self):")
-    assert "wake_word_enabled" not in turn
+    assert "wake_word_enabled" in _sources.def_source("mic_start")
+    assert "wake_word_enabled" not in _sources.def_source("mic_start_turn")
 
 
 def test_the_api_readout_is_the_stored_choice():
