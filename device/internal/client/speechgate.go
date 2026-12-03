@@ -38,6 +38,10 @@ const speechProb = 0.5
 const followUpSpeechProb = 0.35
 const followUpSpeechPeriods = 2
 
+// Use 3dB more level for the follow-up detector only. The local RMS check
+// and the PCM sent to the controller both use the original signal.
+const followUpVADGain = 1.4125375
+
 type turnSpeechGate struct {
 	followUp     bool
 	quietPeriods int
@@ -106,11 +110,13 @@ func (d *DataClient) sileroStream() speechScorer {
 	return nil
 }
 
-// monoFloat converts S16LE mono to -1..1, the scale Silero was trained on.
-func monoFloat(mono []byte) []float32 {
+// monoFloat converts S16LE mono to the scale Silero was trained on and
+// applies any extra gain only to the copy used for scoring.
+func monoFloat(mono []byte, gain float32) []float32 {
 	out := make([]float32, len(mono)/2)
 	for i := range out {
-		out[i] = float32(int16(binary.LittleEndian.Uint16(mono[2*i:]))) / 32767
+		sample := float32(int16(binary.LittleEndian.Uint16(mono[2*i:]))) / 32767
+		out[i] = max(-1, min(1, sample*gain))
 	}
 	return out
 }

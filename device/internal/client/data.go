@@ -131,6 +131,10 @@ const (
 	// preroll gives STT the true first phoneme instead of a hard splice at
 	// gate-open.
 	prerollBudgetMs = 512
+	// Follow-ups have no wake word and a quiet onset can take longer to
+	// cross the local gate. Keep the controller's 1.2s speech lead-in on
+	// the Dot until the local gate opens. See em_speechgate.RELEASE_LEAD_S.
+	followUpPrerollBudgetMs = 1200
 
 	// noSpeechTimeout bounds how long streamMic will wait for speech to
 	// ever be detected after a turn starts. If active never becomes true
@@ -1219,6 +1223,10 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 	var speechDet speechScorer
 	var speechPeak float32
 	speechGate := turnSpeechGate{followUp: followUp > 0}
+	var speechGain float32 = 1
+	if followUp > 0 {
+		speechGain = followUpVADGain
+	}
 	if lockMic {
 		speechDet = d.newSpeechStream()
 	} else {
@@ -1235,11 +1243,15 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 	active := false
 	everActive := false // true once active has been true at least once this turn
 	buf := make([]byte, 0, vadOwwChunkBytes*4)
+	prerollMs := prerollBudgetMs
+	if followUp > 0 {
+		prerollMs = followUpPrerollBudgetMs
+	}
 	// preroll ring — processed mono periods captured while the gate is
 	// closed, oldest first. Flushed into buf at gate open, cleared while
 	// active. Slices are retained (not copied): Process() returns a fresh
 	// allocation each period, so nothing aliases them.
-	preroll := make([][]byte, 0, prerollBudgetMs/160+1) // capacity hint at the real batch cadence
+	preroll := make([][]byte, 0, prerollMs/160+1) // capacity hint at the real batch cadence
 	var seqNum uint16
 	var periodCount uint64  // periodic RMS diagnostic
 	var sessionWasOpen bool // listen session open at the previous batch (beam lock rule below)
@@ -1521,7 +1533,7 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 			rms := vadPeriodRMS(mono)
 			speech := rms >= threshold*gainLin
 			if speechDet != nil {
-				if p, err := speechDet.Prob(monoFloat(mono)); err != nil {
+				if p, err := speechDet.Prob(monoFloat(mono, speechGain)); err != nil {
 					log.Printf("[data] speech gate: %v — RMS threshold for the rest of this turn", err)
 					speechDet = nil
 				} else {
@@ -1647,8 +1659,8 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 					if speechCount >= speechNeeded {
 						active = true
 						// Gate open — flush the preroll ring ahead of the
-						// current period so the controller receives ~500ms of
-						// pre-onset context (and the true start of speech,
+						// current period so the controller receives the retained
+						// lead-in (and the true start of speech,
 						// including periods consumed by the speechNeeded
 						// count-up) instead of a hard splice at onset.
 						for _, p := range preroll {
@@ -1704,7 +1716,7 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 			} else {
 				// Gate closed — keep the most recent batches for the next
 				// gate open, capped by duration rather than count.
-				prerollMax := prerollBudgetMs / batchMs
+				prerollMax := prerollMs / batchMs
 				if prerollMax < 1 {
 					prerollMax = 1
 				}
