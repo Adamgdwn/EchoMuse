@@ -55,3 +55,50 @@ def test_follow_up_after_confirmed_voice_reply(
     assert asyncio.run(em_esphome.trigger_voice_turn(
         device, None, None, trigger_label=label,
     )) is expected
+
+
+def test_follow_up_reuses_home_assistants_id_on_the_same_connection(monkeypatch):
+    observed_ids = []
+    replies = iter([
+        ("How do I bake bread?", "bread-thread"),
+        ("What if I use whole wheat flour?", "bread-thread"),
+        ("How warm is the hallway?", "hallway-thread"),
+        ("Okay, thank you, we are done", "hallway-thread"),
+    ])
+
+    async def completed_turn(**kw):
+        text, reply_id = next(replies)
+        observed_ids.append(kw["conversation_id"])
+        trace = kw["trace"]
+        trace.outcome, trace.stt_text, trace.tts_bytes = "ok", text, 320
+        server.satellite._reply_conversation_id = reply_id
+
+    def connected_satellite():
+        return SimpleNamespace(
+            _continue_conversation=False,
+            run_esphome_voice_turn=completed_turn,
+            oww_model_info=SimpleNamespace(name="Hey Jarvis"),
+        )
+
+    server = SimpleNamespace(satellite=connected_satellite())
+    server.get_satellite = lambda: server.satellite
+    monkeypatch.setattr(em_esphome, "get_server", lambda _: server)
+    device = SimpleNamespace(device_id="test", last_wake=None, active_follow_up_seconds=15,
+                             follow_up_close="Okay, thank you, we are done")
+    session = em_esphome.VoiceConversation()
+
+    async def run(label):
+        return await em_esphome.trigger_voice_turn(
+            device, None, None, trigger_label=label, conversation=session,
+        )
+
+    async def sequence():
+        assert await run("wakeword-dev")
+        assert await run("continuation")
+        server.satellite = connected_satellite()
+        assert await run("continuation")
+        assert not await run("continuation")
+
+    asyncio.run(sequence())
+    assert observed_ids == ["", "bread-thread", "", "hallway-thread"]
+    assert session.conversation_id == ""

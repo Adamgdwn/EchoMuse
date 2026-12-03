@@ -306,6 +306,7 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
             preroll_discard = em_listen.tail_discard(
                 is_wakeword, session is not None, esphome.VOICE_PREROLL_DISCARD)
             follow_up_seconds = 0
+            conversation = esphome.VoiceConversation()
             while True:
                 should_continue = False
                 try:
@@ -316,6 +317,7 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                         trigger_label=turn_label,
                         preroll_discard=preroll_discard,
                         follow_up_seconds=follow_up_seconds,
+                        conversation=conversation,
                     )
                 finally:
                     # Watcher spans thinking→playback and is owned here:

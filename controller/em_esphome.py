@@ -71,6 +71,7 @@ import os
 import socket
 import time
 import uuid
+from dataclasses import dataclass
 from typing import AsyncIterator, TYPE_CHECKING, Optional
 
 import numpy as np
@@ -344,6 +345,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         # default: see em_earlytts for why this is the user's choice).
         self._stream_reply      = False
         self._conversation_id:  str = ""
+        self._reply_conversation_id = ""
         self._trace:            "em_turn_record.TurnTrace | None" = None
         # Set on VOICE_ASSISTANT_INTENT_END — the reliable "STT + intent
         # resolution have genuinely completed" marker. Used to distinguish a
@@ -975,6 +977,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             # in a normal turn. Used to tell a real terminal RUN_END apart
             # from a premature/duplicate one (see RUN_END branch below).
             self._intent_ended = True
+            self._reply_conversation_id = data.get("conversation_id") or ""
             if data.get("continue_conversation") == "1":
                 self._continue_conversation = True
                 log.debug(f"[{self._log_name}] HA requested conversation continuation")
@@ -1283,6 +1286,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         preroll_discard: int = VOICE_PREROLL_DISCARD,
         wake_word_phrase: str = "",
         follow_up_seconds: int = 0,
+        conversation_id: str = "",
     ) -> None:
         """
         Execute one voice turn over the live HA connection.
@@ -1351,12 +1355,9 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         self._on_announce    = None   # set below after announcement path is confirmed
         self._trace          = trace  # may be None — all trace.x calls guard against this
 
-        self._conversation_id = str(uuid.uuid4())
-
-        log.info(
-            f"[{self._log_name}] Starting ESPHome voice turn "
-            f"conversation_id={self._conversation_id}"
-        )
+        self._reply_conversation_id = ""
+        self._conversation_id = conversation_id or str(uuid.uuid4())
+        log.info(f"[{self._log_name}] Starting ESPHome voice turn")
 
         try:
             # ── Tell HA to start the Assist pipeline ──────────────────────
@@ -2626,6 +2627,20 @@ async def record_dropped_wake(device, trigger_label: str, wake_info) -> None:
     await em_turn_record.record_dropped_turn(device, trigger_label, wake_info)
 
 
+@dataclass
+class VoiceConversation:
+    """Conversation context owned by one invocation of the device's voice loop."""
+
+    satellite: EchoMuseSatellite | None = None
+    conversation_id: str = ""
+
+    def consume(self, satellite: EchoMuseSatellite, trigger: str) -> str:
+        continuing = self.satellite is satellite and trigger == "continuation"
+        value = self.conversation_id if continuing else ""
+        self.satellite, self.conversation_id = None, ""
+        return value
+
+
 async def trigger_voice_turn(
     device,           # em_controller.Device
     on_thinking,      # async callable() — LED/state transition
@@ -2633,6 +2648,7 @@ async def trigger_voice_turn(
     trigger_label: str = "unknown",  # "wakeword(0.522)" or "button" for trace
     preroll_discard: int = VOICE_PREROLL_DISCARD,
     follow_up_seconds: int = 0,
+    conversation: VoiceConversation | None = None,
 ) -> bool:
     """
     Entry point for OWW/button-triggered voice turns in esphome mode.
@@ -2693,6 +2709,7 @@ async def trigger_voice_turn(
         if trigger_label.startswith("wakeword") else ""
     )
 
+    conversation_id = conversation.consume(satellite, trigger_label) if conversation else ""
     await satellite.run_esphome_voice_turn(
         device=device,
         preroll_discard=preroll_discard,
@@ -2701,17 +2718,23 @@ async def trigger_voice_turn(
         trace=trace,
         wake_word_phrase=wake_word_phrase,
         follow_up_seconds=follow_up_seconds,
+        conversation_id=conversation_id,
     )
 
+    reply_id = getattr(satellite, "_reply_conversation_id", "")
+    satellite._reply_conversation_id = ""
     requested = satellite._continue_conversation
-    if not getattr(device, "active_follow_up_seconds", 0):
-        return requested
-    if em_turnclock.is_closing_phrase(trace.stt_text, device.follow_up_close):
-        return False
-    from_user = (trigger_label.startswith("wakeword")
-                 or trigger_label in {"button", "barge-in", "continuation"})
-    return requested or bool(from_user and trace.outcome == "ok"
-                             and trace.tts_bytes and trace.stt_text)
+    if getattr(device, "active_follow_up_seconds", 0):
+        if em_turnclock.is_closing_phrase(trace.stt_text, device.follow_up_close):
+            return False
+        from_user = (trigger_label.startswith("wakeword")
+                     or trigger_label in {"button", "barge-in", "continuation"})
+        requested |= bool(from_user and trace.outcome == "ok"
+                          and trace.tts_bytes and trace.stt_text)
+    if conversation and requested and trace.outcome in {"ok", "answered", "silent_reply"}:
+        conversation.satellite = satellite
+        conversation.conversation_id = reply_id or conversation_id
+    return requested
 
 
 def cancel_voice_turn(device_id: str, abort_ha: bool = False,
