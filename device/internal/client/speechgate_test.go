@@ -115,3 +115,33 @@ func TestATurnTheModelHearsSpeechInStreams(t *testing.T) {
 		t.Fatalf("speech must open the gate: audio=%d noSpeech=%v", audio, noSpeech)
 	}
 }
+
+func TestFollowUpSpeechGate(t *testing.T) {
+	gate := turnSpeechGate{followUp: true}
+	inputs := []struct {
+		prob    float32
+		audible bool
+		want    bool
+	}{
+		{0.39, true, false},
+		{0.07, true, false},
+		{0.39, true, false},
+		{0.39, false, false},
+		{0.39, true, false},
+		{0.37, true, true},
+		{0.51, false, true},
+		{0.39, true, false},
+	}
+	for i, in := range inputs {
+		if got := gate.isSpeech(in.prob, in.audible); got != in.want {
+			t.Fatalf("period %d speech=%v, want %v", i, got, in.want)
+		}
+	}
+
+	initial := turnSpeechGate{}
+	for range 3 {
+		if initial.isSpeech(0.39, true) {
+			t.Fatal("initial turns must use the usual Silero threshold")
+		}
+	}
+}

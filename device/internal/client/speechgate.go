@@ -32,6 +32,30 @@ const sileroModel = "silero_vad.onnx"
 // usual operating point, and the controller gate's.
 const speechProb = 0.5
 
+// In room replays a spoken close peaked at 0.39, while two unattended
+// follow-ups peaked at 0.07. A lower score needs consecutive periods above
+// the board's configured acoustic threshold.
+const followUpSpeechProb = 0.35
+const followUpSpeechPeriods = 2
+
+type turnSpeechGate struct {
+	followUp     bool
+	quietPeriods int
+}
+
+func (g *turnSpeechGate) isSpeech(prob float32, audible bool) bool {
+	if prob >= speechProb {
+		g.quietPeriods = 0
+		return true
+	}
+	if !g.followUp || !audible || prob < followUpSpeechProb {
+		g.quietPeriods = 0
+		return false
+	}
+	g.quietPeriods++
+	return g.quietPeriods >= followUpSpeechPeriods
+}
+
 // speechScorer scores one stream's periods.
 type speechScorer interface {
 	Prob(samples []float32) (float32, error)

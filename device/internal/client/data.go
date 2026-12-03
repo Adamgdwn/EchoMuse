@@ -1216,6 +1216,7 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 	// first turn does not pay for loading it.
 	var speechDet speechScorer
 	var speechPeak float32
+	speechGate := turnSpeechGate{followUp: followUp > 0}
 	if lockMic {
 		speechDet = d.newSpeechStream()
 	} else {
@@ -1519,7 +1520,10 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 					log.Printf("[data] speech gate: %v — RMS threshold for the rest of this turn", err)
 					speechDet = nil
 				} else {
-					speech = p >= speechProb
+					speech = speechGate.isSpeech(p, speech)
+					if speech && !active && speechGate.quietPeriods == followUpSpeechPeriods {
+						log.Printf("[data] Speech gate: sustained follow-up speech p=%.2f rms=%.5f", p, rms)
+					}
 					if p > speechPeak {
 						speechPeak = p
 					}
