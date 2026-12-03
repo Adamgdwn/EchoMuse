@@ -5,11 +5,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/wilbowes/EchoMuse/internal/aec"
+	"github.com/wilbowes/EchoMuse/internal/config"
 	"github.com/wilbowes/EchoMuse/pkg/board"
 )
 
@@ -21,6 +23,19 @@ import (
 type fixedScorer float32
 
 func (f fixedScorer) Prob([]float32) (float32, error) { return float32(f), nil }
+
+type followUpScorer struct {
+	speech atomic.Bool
+	frames atomic.Int64
+}
+
+func (s *followUpScorer) Prob([]float32) (float32, error) {
+	s.frames.Add(1)
+	if s.speech.Load() {
+		return 0.9, nil
+	}
+	return 0.03, nil
+}
 
 // recordSink is a WebSocket server that keeps the first byte of every frame
 // and, for mic frames (0x01 + seq), the first payload byte.
@@ -36,11 +51,8 @@ func (r *recordSink) counts() (int, bool) {
 	return r.audio, r.noSpch
 }
 
-func runTurn(t *testing.T, scorer speechScorer, useScorer bool) (audio int, noSpeech bool) {
+func dialRecordingWS(t *testing.T) (*websocket.Conn, *recordSink, func()) {
 	t.Helper()
-	noSpeechTimeoutForTest = 300 * time.Millisecond
-	defer func() { noSpeechTimeoutForTest = 0 }()
-
 	sink := &recordSink{}
 	up := websocket.Upgrader{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -65,12 +77,24 @@ func runTurn(t *testing.T, scorer speechScorer, useScorer bool) (audio int, noSp
 			sink.mu.Unlock()
 		}
 	}))
-	defer srv.Close()
 	conn, _, err := websocket.DefaultDialer.Dial("ws://"+strings.TrimPrefix(srv.URL, "http://"), nil)
 	if err != nil {
+		srv.Close()
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	return conn, sink, func() {
+		conn.Close()
+		srv.Close()
+	}
+}
+
+func runTurn(t *testing.T, scorer speechScorer, useScorer bool) (audio int, noSpeech bool) {
+	t.Helper()
+	noSpeechTimeoutForTest = 300 * time.Millisecond
+	defer func() { noSpeechTimeoutForTest = 0 }()
+
+	conn, sink, cleanup := dialRecordingWS(t)
+	defer cleanup()
 
 	mic := newFanoutMic()
 	defer mic.close()
@@ -114,6 +138,64 @@ func TestATurnTheModelHearsSpeechInStreams(t *testing.T) {
 	if audio == 0 || noSpeech {
 		t.Fatalf("speech must open the gate: audio=%d noSpeech=%v", audio, noSpeech)
 	}
+}
+
+func TestFollowUpLocksBeamOnlyAfterSpeech(t *testing.T) {
+	cfg := config.Get()
+	previous := cfg.Snapshot()
+	enabled, centre := true, 0
+	cfg.Apply(config.ConfigMessage{BeamformingEnabled: &enabled, WakeMic: &centre})
+	defer cfg.Apply(config.ConfigMessage{BeamformingEnabled: previous.BeamformingEnabled, WakeMic: previous.WakeMic})
+
+	conn, sink, cleanup := dialRecordingWS(t)
+	defer cleanup()
+	mic := newFanoutMic()
+	defer mic.close()
+	array := board.BiscuitMics()
+	d := NewDataClient("follow-up-beam-test", mic, nil, aec.New(array.NumMics()))
+	scorer := &followUpScorer{}
+	d.newSpeechStream = func() speechScorer { return scorer }
+	d.conn = conn
+
+	channel := func() int {
+		d.pipeMu.Lock()
+		defer d.pipeMu.Unlock()
+		return d.beam.OutputChannel(-1)
+	}
+	wait := func(message string, condition func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(time.Second)
+		for !condition() {
+			if time.Now().After(deadline) {
+				t.Fatal(message)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	d.StartFollowUp(5)
+	defer d.StopMic()
+	wait("follow-up did not start scoring audio", func() bool { return scorer.frames.Load() > 0 })
+	if got := channel(); got != array.Centre {
+		t.Fatalf("follow-up started on channel %d, want centre channel %d", got, array.Centre)
+	}
+	d.RequestBeamLock() // A late request from the prior turn can arrive here.
+	first := scorer.frames.Load()
+	wait("follow-up did not process the early lock request", func() bool { return scorer.frames.Load() >= first+2 })
+	if got := channel(); got != array.Centre {
+		t.Fatalf("early request selected channel %d before speech", got)
+	}
+	if audio, _ := sink.counts(); audio != 0 {
+		t.Fatalf("sent %d audio frames before speech", audio)
+	}
+
+	scorer.speech.Store(true)
+	wait("follow-up did not send audio when speech started", func() bool {
+		audio, _ := sink.counts()
+		return audio > 0
+	})
+	d.RequestBeamLock() // Emulate the controller accepting the speech.
+	wait("follow-up did not select a perimeter mic after speech", func() bool { return channel() != array.Centre })
 }
 
 func TestFollowUpSpeechGate(t *testing.T) {

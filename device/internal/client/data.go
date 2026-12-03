@@ -1203,7 +1203,9 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 	// persists into the next listening stream).
 	d.pipeMu.Lock()
 	d.beam.Unlock()
-	if lockMic {
+	// A follow-up starts before the user speaks. Keep listening on the wake
+	// mic so the previous reply or room noise cannot choose the beam.
+	if lockMic && followUp == 0 {
 		lockSnap := config.Get().Snapshot()
 		turnBeamEnabled := lockSnap.BeamformingEnabled != nil && *lockSnap.BeamformingEnabled
 		d.beam.Lock(turnBeamEnabled)
@@ -1423,7 +1425,10 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 			lock, unlock := beamStep(atomic.SwapInt32(&d.beamReq, beamReqNone),
 				!lockMic && d.ListenState() == ListenLocal, sessionOpen, sessionWasOpen)
 			sessionWasOpen = sessionOpen
-			if lock {
+			// The controller requests a follow-up lock after confirming speech.
+			// Until this turn has opened its local speech gate, any lock request
+			// belongs to an earlier turn.
+			if lock && (followUp == 0 || everActive) {
 				d.beam.Lock(snap.BeamformingEnabled != nil && *snap.BeamformingEnabled)
 			}
 			if unlock {
