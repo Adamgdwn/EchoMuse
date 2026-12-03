@@ -82,6 +82,36 @@ def test_threshold_is_inclusive():
     assert g.push(b"x", 0.5) == [b"x"]
 
 
+def test_quiet_follow_up_releases_the_held_onset_after_two_audible_frames():
+    g = sg.SpeechGate(follow_up=True)
+    fs = _frames(4)
+    assert g.push(fs[0], 0.05) == []
+    assert g.push(fs[1], 0.40, audible=True) == []
+    assert g.push(fs[2], 0.44, audible=True) == fs[:3]
+    assert "sustained follow-up speech" in g.summary()
+    assert g.push(fs[3], 0.0) == [fs[3]]
+
+
+def test_an_inaudible_frame_resets_the_follow_up_gate():
+    g = sg.SpeechGate(follow_up=True)
+    fs = _frames(5)
+    assert g.push(fs[0], 0.41, audible=True) == []
+    assert g.push(fs[1], 0.46, audible=False) == []
+    assert g.push(fs[2], 0.43, audible=True) == []
+    assert g.push(fs[3], 0.30, audible=True) == []
+    assert g.push(fs[4], 0.45, audible=True) == []
+    assert not g.open
+
+
+def test_initial_turn_keeps_the_existing_threshold():
+    g = sg.SpeechGate()
+    fs = _frames(3)
+    assert g.push(fs[0], 0.44, audible=True) == []
+    assert g.push(fs[1], 0.48, audible=True) == []
+    assert g.push(fs[2], 0.5, audible=True) == fs
+    assert not g.opened_on_sustained_speech
+
+
 def test_hold_is_bounded_and_keeps_the_newest():
     g = sg.SpeechGate(threshold=0.5, max_hold_s=0.4, release_lead_s=8.0)   # 5 frames
     fs = _frames(8)

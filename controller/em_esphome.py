@@ -1777,13 +1777,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         listening_since = None      # monotonic; set when the first real frame lands
         turn_start = time.monotonic()
 
-        # Controller-side endpointing, armed only when HA's VAD has been ruled
-        # out — see em_turnclock.ha_vad_stalled_verdict for why the absence of
-        # STT_VAD_START is the discriminator and not a timer. These two marks
-        # are what that verdict reads. Keeping them current costs one RMS over
-        # an 80ms frame for the whole turn rather than only until the first
-        # hit, which is the same arithmetic the barge watcher already runs per
-        # frame throughout playback.
+        # Controller endpointing takes over when HA never sends STT_VAD_START.
+        # See em_turnclock.ha_vad_stalled_verdict.
         first_speech_at = None
         last_speech_at  = None
 
@@ -1793,7 +1788,10 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         # which ducked-music residue passes. None = model unavailable, and
         # the turn streams ungated exactly as before.
         vad = em_speechgate.new_turn()
-        gate = em_speechgate.SpeechGate() if vad is not None else None
+        gate = (
+            em_speechgate.SpeechGate(follow_up=bool(follow_up_seconds))
+            if vad is not None else None
+        )
 
         def _is_speech(chunk: bytes) -> bool:
             samples = np.frombuffer(chunk, dtype=np.int16)
@@ -1952,7 +1950,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 else:
                     prob = await asyncio.get_running_loop().run_in_executor(
                         None, vad.prob, payload)
-                    frames = gate.push(payload, prob)
+                    audible = gate.follow_up and not gate.open and _is_speech(payload)
+                    frames = gate.push(payload, prob, audible=audible)
                     if gate.open and not speech_seen:
                         speech_seen = True
                         log.info(f"[{self._log_name}] Speech gate {gate.summary()}, p={prob:.2f}")

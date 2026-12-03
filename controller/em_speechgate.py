@@ -57,6 +57,11 @@ log = logging.getLogger("echomuse")
 # Silero's usual operating point. Speech measured 0.72-1.00, non-speech
 # 0.02-0.03, so this is not a tight call on the data we have.
 THRESHOLD = 0.5
+# In a follow-up, short phrases can stay just below the ordinary threshold.
+# Accept two adjacent frames at a lower score only when both are audible
+# above the room's measured noise floor.
+FOLLOW_UP_THRESHOLD = 0.36
+FOLLOW_UP_FRAMES = 2
 
 # Bound on held audio. The no-speech timeout ends a turn after 5s of audio
 # with no speech, so this is only reached if that stops being true; keeping
@@ -80,8 +85,11 @@ class SpeechGate:
     last RELEASE_LEAD_S of them and everything after."""
 
     def __init__(self, threshold: float = THRESHOLD, max_hold_s: float = MAX_HOLD_S,
-                 release_lead_s: float = RELEASE_LEAD_S):
+                 release_lead_s: float = RELEASE_LEAD_S, *, follow_up: bool = False):
         self.threshold = threshold
+        self.follow_up = follow_up
+        self._audible_frames = 0
+        self.opened_on_sustained_speech = False
         self._held: deque[bytes] = deque(maxlen=max(1, int(max_hold_s / FRAME_S)))
         self._lead = max(0, round(release_lead_s / FRAME_S))
         self.trimmed = 0         # held frames not released when it opened
@@ -91,7 +99,7 @@ class SpeechGate:
         self.opened_at = -1      # frame index that opened it, -1 if never
         self.dropped = 0         # frames pushed out of a full hold
 
-    def push(self, frame: bytes, prob: float) -> list[bytes]:
+    def push(self, frame: bytes, prob: float, *, audible: bool = False) -> list[bytes]:
         """Take one frame and its speech probability; return what may be sent."""
         self.frames_seen += 1
         if self.open:
@@ -101,7 +109,13 @@ class SpeechGate:
             self.dropped += 1
         self._held.append(frame)
         if prob < self.threshold:
-            return []
+            if self.follow_up and audible and prob >= FOLLOW_UP_THRESHOLD:
+                self._audible_frames += 1
+            else:
+                self._audible_frames = 0
+            if self._audible_frames < FOLLOW_UP_FRAMES:
+                return []
+            self.opened_on_sustained_speech = True
         self.open = True
         self.opened_at = self.frames_seen - 1
         out = list(self._held)
@@ -115,8 +129,9 @@ class SpeechGate:
         if self.open:
             trimmed = (f", first {self.trimmed * FRAME_S * 1000:.0f}ms not sent"
                        if self.trimmed else "")
+            sustained = ", sustained follow-up speech" if self.opened_on_sustained_speech else ""
             return (f"opened at frame {self.opened_at} "
-                    f"(+{self.opened_at * FRAME_S * 1000:.0f}ms){trimmed}")
+                    f"(+{self.opened_at * FRAME_S * 1000:.0f}ms){trimmed}{sustained}")
         return (f"never opened: {self.frames_seen} frames held, "
                 f"peak {self.peak:.2f} < {self.threshold:.2f}, nothing sent to HA")
 
