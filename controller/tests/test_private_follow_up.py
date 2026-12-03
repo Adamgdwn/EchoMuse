@@ -24,8 +24,10 @@ def test_follow_up_settings_are_per_device():
 def test_closing_requires_the_whole_phrase():
     phrase = "Okay, thank you, we're done"
     assert em_turnclock.is_closing_phrase("OKAY thank you, we’re done.", phrase)
+    assert em_turnclock.is_closing_phrase("Ok, thank you, we are done.", phrase)
     assert not em_turnclock.is_closing_phrase("stop the timer", phrase)
     assert not em_turnclock.is_closing_phrase("I said okay thank you we're done", phrase)
+    assert not em_turnclock.is_closing_phrase("Ok, thank you, we are done cooking.", phrase)
     assert not em_turnclock.is_closing_phrase(None, phrase)
 
 

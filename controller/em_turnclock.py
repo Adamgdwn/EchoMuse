@@ -29,6 +29,7 @@ def is_closing_phrase(text: str | None, phrase: str) -> bool:
     def words(value: str) -> list[str]:
         value = value.casefold().replace("’", "'")
         value = re.sub(r"\bwe're\b", "we are", value)
+        value = re.sub(r"\bok\b", "okay", value)
         return re.findall(r"[^\W_]+", value.replace("'", ""))
 
     expected = words(phrase)
