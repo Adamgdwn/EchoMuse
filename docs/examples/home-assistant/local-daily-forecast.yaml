@@ -1,0 +1,76 @@
+blueprint:
+  name: EchoMuse local daily forecast
+  description: >
+    Answer weather questions from a selected Home Assistant weather entity
+    that provides daily forecasts. Today's entry follows the Home Assistant time zone.
+  domain: automation
+  input:
+    weather_entity:
+      name: Weather entity
+      selector:
+        entity:
+          filter:
+            - domain: weather
+    sentences:
+      name: Forecast sentences
+      default:
+        - "(what is|what's) the weather like today"
+        - "(what is|what's) the weather today"
+        - "(how is|how's) the weather today"
+        - what's today's forecast
+      selector:
+        text:
+          multiple: true
+
+triggers:
+  - trigger: conversation
+    command: !input sentences
+actions:
+  - variables:
+      weather_entity: !input weather_entity
+  - action: weather.get_forecasts
+    target:
+      entity_id: !input weather_entity
+    data:
+      type: daily
+    response_variable: daily_forecasts
+    continue_on_error: true
+  - set_conversation_response: >-
+      {% set report = (daily_forecasts | default({})).get(weather_entity, {}).get('forecast', []) %}
+      {% set today = now().date() %}
+      {% set selected = namespace(forecast=none) %}
+      {% for forecast in report if forecast is mapping and selected.forecast is none %}
+        {% set stamp = as_datetime(forecast.get('datetime'), none) %}
+        {% if stamp is not none and as_local(stamp).date() == today %}
+          {% set selected.forecast = forecast %}
+        {% endif %}
+      {% endfor %}
+      {% set descriptions = {
+        'clear-night': 'clear skies', 'cloudy': 'clouds', 'exceptional': 'unusual conditions',
+        'fog': 'fog', 'hail': 'hail', 'lightning': 'thunderstorms',
+        'lightning-rainy': 'thunderstorms and rain',
+        'partlycloudy': 'partly cloudy skies', 'pouring': 'heavy rain',
+        'rainy': 'rain', 'snowy': 'snow', 'snowy-rainy': 'snow and rain',
+        'sunny': 'sunshine', 'windy': 'wind', 'windy-variant': 'wind and clouds'
+      } %}
+      {% set forecast = selected.forecast if selected.forecast is not none else {} %}
+      {% set condition = descriptions.get(forecast.get('condition')) %}
+      {% set unit = {'°C': 'degrees Celsius', '°F': 'degrees Fahrenheit'}.get(
+        state_attr(weather_entity, 'temperature_unit')) %}
+      {% set high = forecast.get('temperature') %}
+      {% set low = forecast.get('templow') %}
+      {% set readings = [] %}
+      {% if unit and high is number %}
+        {% set readings = readings + ['a high of ' ~ high ~ ' ' ~ unit] %}
+      {% endif %}
+      {% if unit and low is number %}
+        {% set readings = readings + ['a low of ' ~ low ~ ' ' ~ unit] %}
+      {% endif %}
+      {% if condition %}
+        Today, expect {{ condition }}{{ ' with ' ~ (readings | join(' and ')) if readings else '' }}.
+      {% elif readings %}
+        Today's forecast has {{ readings | join(' and ') }}.
+      {% else %}
+        Today's forecast is unavailable from the selected weather provider.
+      {% endif %}
+mode: parallel

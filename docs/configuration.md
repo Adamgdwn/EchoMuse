@@ -256,13 +256,17 @@ If the Echo detects a short burst of sound and the controller rejects it, the re
 
 Say the configured closing phrase to return to wake-word mode. Match the whole phrase and choose wording distinct from device or timer commands. For a Speech-to-Phrase pipeline, add the phrase as a Home Assistant sentence trigger with a short conversation response so the recognizer can transcribe it. Mute or the device's cancel button also closes the active turn. Older firmware and devices with the feature off keep their existing behavior, including follow-ups requested by Home Assistant.
 
+The [closing-phrase blueprint](examples/home-assistant/closing-phrase.yaml) adds those sentences and a short response in Assist. Enter the same phrase in EchoMuse's **Closing phrase** field. EchoMuse closes the microphone when the full phrase matches.
+
 EchoMuse sends the returned Home Assistant conversation ID with each follow-up. A conversation agent that tracks context can understand a request like “What about the next step?” Home Assistant can also maintain its own conversation ID for the ESPHome satellite. Choose a local speech recognizer, conversation agent, and speech synthesizer in your Assist pipeline to keep voice processing on your home network.
 
 For a custom conversation agent, the optional **Continued Voice Turn** diagnostic is on during a follow-up that carries context from the previous turn. EchoMuse updates it before asking Home Assistant to start the pipeline and clears it when the turn ends. Enable it on the satellite's Home Assistant device page if the agent reads it to distinguish a fresh wake from a continuation within a reused Home Assistant session.
 
 ### Optional local forecast example
 
-Use a Home Assistant weather entity and a sentence-triggered automation for “How's the weather today?” Select the current local date from the daily forecast returned by `weather.get_forecasts`. Give a short reply with conditions and any available high and low temperatures. If today's forecast is unavailable, say so. Use the integration's normal background refresh and local Speech-to-Phrase and Piper. The weather integration sends its configured location to its provider. Speech and transcripts stay on the LAN with the local pipeline. [Forecast action](https://www.home-assistant.io/actions/weather.get_forecasts/) · [Sentence triggers](https://www.home-assistant.io/docs/automation/trigger/#sentence-trigger)
+Import the [local daily forecast blueprint](examples/home-assistant/local-daily-forecast.yaml) and choose a weather entity that supports daily forecasts. Assist uses Home Assistant's date and temperature units to answer “How's the weather today?” Audio and transcripts stay on the LAN with a local pipeline. Your weather integration retrieves data for its configured location. [Forecast action](https://www.home-assistant.io/actions/weather.get_forecasts/) · [Sentence triggers](https://www.home-assistant.io/docs/automation/trigger/#sentence-trigger)
+
+In Home Assistant, open **Settings → Automations & scenes → Blueprints → Import Blueprint** and paste the GitHub URL of the YAML file. Create an automation from the imported blueprint and choose the sentences you want Assist to recognize. Use the local Home Assistant conversation agent, or an agent that handles Home Assistant's sentence triggers. [Importing blueprints](https://www.home-assistant.io/docs/automation/using_blueprints/)
 
 ## 02 — Wake word
 

@@ -1,0 +1,29 @@
+blueprint:
+  name: EchoMuse closing phrase
+  description: >
+    Register the closing phrase with Home Assistant Assist and speak a brief
+    acknowledgment. Enter the same phrase in the EchoMuse device's Follow-up
+    conversation settings.
+  domain: automation
+  input:
+    sentences:
+      name: Closing sentences
+      description: Use whole phrases that match the EchoMuse device setting.
+      default:
+        - okay thank you we are done
+        - okay thank you we're done
+      selector:
+        text:
+          multiple: true
+    acknowledgment:
+      name: Spoken acknowledgment
+      default: Okay, we're done.
+      selector:
+        text:
+
+triggers:
+  - trigger: conversation
+    command: !input sentences
+actions:
+  - set_conversation_response: !input acknowledgment
+mode: parallel
