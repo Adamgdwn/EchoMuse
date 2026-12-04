@@ -94,6 +94,38 @@ def test_a_turn_ha_does_not_continue_plays_nothing(monkeypatch):
     assert "wake" not in _run_turns(monkeypatch, [False])
 
 
+@pytest.mark.parametrize("previous_id", ["", "apollo-thread"])
+def test_continued_turn_sensor_brackets_the_voice_request(monkeypatch, previous_id):
+    esphome = em_controller.esphome
+    satellite = esphome.EchoMuseSatellite(
+        device_id="dev1", label="Test", mac_address="02:EC:00:00:00:01",
+        oww_model_id="hey_jarvis_v0.1", on_disconnected_cb=lambda *_: None,
+        oww_model_info=SimpleNamespace(name="Hey Jarvis"),
+    )
+    monkeypatch.setattr(satellite, "_transport", SimpleNamespace(is_closing=lambda: False))
+    sent = []
+    monkeypatch.setattr(satellite, "_send_one", sent.append)
+
+    async def cancel_mic(*_args, **_kwargs):
+        satellite._turn_cancelled = True
+
+    monkeypatch.setattr(satellite, "_stream_mic_audio", cancel_mic)
+    asyncio.run(satellite.run_esphome_voice_turn(
+        device=SimpleNamespace(), on_thinking=None, post_turn_play=None,
+        conversation_id=previous_id,
+    ))
+
+    listing = next(msg for msg in satellite.handle_message(api_pb2.ListEntitiesRequest())
+                   if getattr(msg, "object_id", None) == "continued_voice_turn")
+    assert listing.disabled_by_default
+    assert sent[0] == api_pb2.BinarySensorStateResponse(key=listing.key, state=bool(previous_id))
+    assert isinstance(sent[1], api_pb2.VoiceAssistantRequest) and sent[1].start
+    if previous_id:
+        assert sent[1].conversation_id == previous_id
+        assert sent[-1] == api_pb2.BinarySensorStateResponse(key=listing.key, state=False)
+    assert not satellite._continued_turn
+
+
 @pytest.mark.parametrize("code,text,delay,retry,cancel,enabled,answered", [
     ("stt-no-text-recognized", "", 1.8, True, False, 15, True),
     ("stt-no-text-recognized", "", 13.8, True, False, 15, False),

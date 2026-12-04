@@ -258,6 +258,8 @@ Say the configured closing phrase to return to wake-word mode. Match the whole p
 
 EchoMuse sends the returned Home Assistant conversation ID with each follow-up. A conversation agent that tracks context can understand a request like “What about the next step?” Home Assistant can also maintain its own conversation ID for the ESPHome satellite. Choose a local speech recognizer, conversation agent, and speech synthesizer in your Assist pipeline to keep voice processing on your home network.
 
+For a custom conversation agent, the optional **Continued Voice Turn** diagnostic is on during a follow-up that carries context from the previous turn. EchoMuse updates it before asking Home Assistant to start the pipeline and clears it when the turn ends. Enable it on the satellite's Home Assistant device page if the agent reads it to distinguish a fresh wake from a continuation within a reused Home Assistant session.
+
 ### Optional local forecast example
 
 Use a Home Assistant weather entity and a sentence-triggered automation for “How's the weather today?” Select the current local date from the daily forecast returned by `weather.get_forecasts`. Give a short reply with conditions and any available high and low temperatures. If today's forecast is unavailable, say so. Use the integration's normal background refresh and local Speech-to-Phrase and Piper. The weather integration sends its configured location to its provider. Speech and transcripts stay on the LAN with the local pipeline. [Forecast action](https://www.home-assistant.io/actions/weather.get_forecasts/) · [Sentence triggers](https://www.home-assistant.io/docs/automation/trigger/#sentence-trigger)

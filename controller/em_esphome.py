@@ -179,6 +179,7 @@ AMBIENT_LUX_KEY  = 3   # TSL2540 ambient light, as an HA sensor
 MIC_MUTED_KEY    = 4   # the mic mute button, as a read-only binary sensor (#438)
 CPU_TEMP_KEY     = 5   # the CPU thermal zone (cpuTempC), as an HA sensor
 MAX_TEMP_KEY     = 6   # the hottest thermal zone now (maxTempC), as an HA sensor
+CONTINUED_TURN_KEY = 7
 
 # Press types the event entity advertises. double/triple were parked because
 # detecting them means delaying the single press by the multi-tap window to
@@ -346,6 +347,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         self._stream_reply      = False
         self._conversation_id:  str = ""
         self._reply_conversation_id = ""
+        self._continued_turn = False
         self._trace:            "em_turn_record.TurnTrace | None" = None
         # Set on VOICE_ASSISTANT_INTENT_END — the reliable "STT + intent
         # resolution have genuinely completed" marker. Used to distinguish a
@@ -627,6 +629,13 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     name="Microphone Muted",
                     icon="mdi:microphone-off",
                 )
+            yield api_pb2.ListEntitiesBinarySensorResponse(
+                object_id="continued_voice_turn",
+                key=CONTINUED_TURN_KEY,
+                name="Continued Voice Turn",
+                entity_category=api_pb2.ENTITY_CATEGORY_DIAGNOSTIC,
+                disabled_by_default=True,
+            )
             yield api_pb2.ListEntitiesDoneResponse()
             return
 
@@ -637,6 +646,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             # Otherwise HA shows "unknown" until the button is next pressed.
             if self._mic_capable:
                 yield self._mic_muted_msg()
+            yield self._continued_turn_msg()
             return
 
         if isinstance(msg, api_pb2.SubscribeVoiceAssistantRequest):
@@ -1152,6 +1162,11 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             state=bool(srv is not None and srv.mic_muted),
         )
 
+    def _continued_turn_msg(self) -> api_pb2.BinarySensorStateResponse:
+        return api_pb2.BinarySensorStateResponse(
+            key=CONTINUED_TURN_KEY, state=self._continued_turn,
+        )
+
     def _apply_wake_word(self, on: bool) -> None:
         """Hand HA's wake word choice to the controller, synchronously."""
         set_fn = (self._owning_server._set_wake_word
@@ -1378,6 +1393,11 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             # AssistSatelliteError("No wake word phrase provided") and ends the
             # run within milliseconds. Every turn worked, and the one flow that
             # asks the device to prove it heard a wake word could never finish.
+            # Home Assistant may reuse its chat session across unrelated
+            # wakes. Send the controller's turn boundary before the request
+            # on the same connection so local agents can distinguish them.
+            self._continued_turn = bool(conversation_id)
+            self._send_one(self._continued_turn_msg())
             self._send_one(api_pb2.VoiceAssistantRequest(
                 start=True,
                 conversation_id=self._conversation_id,
@@ -1627,6 +1647,9 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             self._on_announce    = None
             self._trace          = None
             self._conversation_id = ""
+            if self._continued_turn:
+                self._continued_turn = False
+                self._send_one(self._continued_turn_msg())
             if trace:
                 trace.t_complete_ms = trace.elapsed_ms()
                 if not trace.outcome:
