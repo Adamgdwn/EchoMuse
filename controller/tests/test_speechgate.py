@@ -176,3 +176,39 @@ def test_a_new_turn_starts_from_clean_state():
     sess.calls.clear()
     sg.Silero(sess).prob(bytes(2560))
     assert sess.calls[0] == 0.0
+
+
+def test_private_wake_keeps_weak_onset_at_a_late_confirmation():
+    # Measured physical replay. The weak opening syllables are followed by a
+    # pause, then the rest of the question reaches the normal threshold late.
+    frames = _frames(34)
+    baseline = sg.SpeechGate()
+    wake = sg.SpeechGate(fresh_private_wake=True)
+    early = {5: 0.11, 6: 0.40, 7: 0.35, 8: 0.23, 16: 0.20, 22: 0.22, 31: 0.26, 32: 0.37}
+    for index, frame in enumerate(frames[:-1]):
+        prob = early.get(index, 0.08)
+        assert baseline.push(frame, prob, audible=index in early) == []
+        assert wake.push(frame, prob, audible=index in early) == []
+
+    assert baseline.push(frames[-1], 0.51, audible=True) == frames[18:]
+    assert wake.push(frames[-1], 0.51, audible=True) == frames[5:]
+    assert wake.opened_at == baseline.opened_at == 33
+
+
+def test_private_wake_does_not_keep_an_unseparated_wake_tail():
+    wake = sg.SpeechGate(fresh_private_wake=True)
+    frames = _frames(34)
+    for index, frame in enumerate(frames[:-1]):
+        assert wake.push(frame, 0.41 if index < 8 else 0.08, audible=index < 8) == []
+
+    assert wake.push(frames[-1], 0.60, audible=True) == frames[18:]
+
+
+def test_private_wake_does_not_replay_old_sounds_at_a_very_late_confirmation():
+    wake = sg.SpeechGate(fresh_private_wake=True)
+    frames = _frames(50)
+    for index, frame in enumerate(frames[:-1]):
+        weak = 5 <= index <= 8
+        assert wake.push(frame, 0.35 if weak else 0.05, audible=weak) == []
+
+    assert wake.push(frames[-1], 0.60, audible=True) == frames[34:]

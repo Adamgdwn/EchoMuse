@@ -1806,14 +1806,14 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         first_speech_at = None
         last_speech_at  = None
 
-        # Speech gate (em_speechgate): audio is held until Silero hears speech,
-        # so a turn nobody speaks in sends HA nothing to transcribe. Once
-        # open, speech_seen comes from the gate rather than the RMS check,
-        # which ducked-music residue passes. None = model unavailable, and
-        # the turn streams ungated exactly as before.
+        # Hold audio until Silero confirms speech. When the model is missing,
+        # stream ungated and use the existing RMS check.
         vad = em_speechgate.new_turn()
         gate = (
-            em_speechgate.SpeechGate(follow_up=bool(follow_up_seconds))
+            em_speechgate.SpeechGate(
+                follow_up=bool(follow_up_seconds),
+                fresh_private_wake=bool(self._trace and self._trace.trigger.startswith("wakeword-dev(")),
+            )
             if vad is not None else None
         )
 
@@ -1987,7 +1987,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     settling = gate.follow_up and time.monotonic() - turn_start < em_speechgate.FOLLOW_UP_SETTLE_S
                     prob = await asyncio.get_running_loop().run_in_executor(
                         None, vad.prob, payload)
-                    audible = gate.follow_up and not gate.open and _is_speech(payload)
+                    audible = (gate.follow_up or gate.fresh_private_wake) and not gate.open and _is_speech(payload)
                     frames = gate.push(payload, prob, audible=audible, settling=settling)
                     if gate.open and not speech_seen:
                         speech_seen = True

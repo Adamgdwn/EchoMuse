@@ -34,6 +34,10 @@ with only the last 1.0-1.2s released it is still listening. A gate that
 opens within RELEASE_LEAD_S of the start (a command run on from the wake
 word) still sends everything.
 
+A fresh private wake can retain an earlier audible phrase separated from
+the wake tail by a quiet gap. Retention is capped at 3.2 seconds. Only the
+ordinary speech confirmation can release that audio.
+
 Lives on the controller, not the device, so it covers both listening modes,
 every trigger (wake, button, follow-up) and any board built against the wire
 spec. Privacy is unaffected: this runs after the Echo's own gate has opened.
@@ -77,6 +81,16 @@ MAX_HOLD_S = 8.0
 RELEASE_LEAD_S = 1.2
 FRAME_S = 0.08
 
+# A fresh on-device wake can leave early syllables below the opening threshold.
+# Look for them after the wake tail's quiet gap, and retain them only after
+# the ordinary speech detector confirms the turn.
+WAKE_LEAD_MAX_FRAMES = 40
+WAKE_ONSET_WINDOW_FRAMES = 15
+WAKE_TAIL_FRAMES = 4
+WAKE_QUIET_FRAMES = 3
+WAKE_SYLLABLE_FRAMES = 3
+WAKE_SYLLABLE_CONFIDENCE = 0.32
+
 # 640 samples (40ms) per model call, two per 80ms frame. The frame's
 # probability is their mean, which is how openwakeword's wrapper scores and
 # what the thresholds above were measured with.
@@ -88,9 +102,13 @@ class SpeechGate:
     last RELEASE_LEAD_S of them and everything after."""
 
     def __init__(self, threshold: float = THRESHOLD, max_hold_s: float = MAX_HOLD_S,
-                 release_lead_s: float = RELEASE_LEAD_S, *, follow_up: bool = False):
+                 release_lead_s: float = RELEASE_LEAD_S, *, follow_up: bool = False,
+                 fresh_private_wake: bool = False):
         self.threshold = threshold
         self.follow_up = follow_up
+        self.fresh_private_wake = fresh_private_wake and not follow_up
+        self._wake_onset = None
+        self._wake_quiet = self._wake_audible = self._wake_confident = 0
         self._audible_frames = 0
         self.opened_on_sustained_speech = False
         self._held: deque[bytes] = deque(maxlen=max(1, int(max_hold_s / FRAME_S)))
@@ -112,6 +130,8 @@ class SpeechGate:
         if len(self._held) == self._held.maxlen:
             self.dropped += 1
         self._held.append(frame)
+        if self.fresh_private_wake and self._wake_onset is None and self.frames_seen <= WAKE_ONSET_WINDOW_FRAMES:
+            self._note_wake_onset(prob, audible)
         if prob < self.threshold or (self.follow_up and settling):
             if self.follow_up and audible and prob >= FOLLOW_UP_THRESHOLD:
                 self._audible_frames += 1
@@ -126,7 +146,27 @@ class SpeechGate:
         self._held.clear()
         keep = self._lead + 1            # the lead plus the opening frame
         self.trimmed = max(0, len(out) - keep)
+        if self._wake_onset is not None and self.frames_seen - self._wake_onset <= WAKE_LEAD_MAX_FRAMES:
+            onset_in_buffer = max(0, self._wake_onset - self.dropped)
+            self.trimmed = min(self.trimmed, onset_in_buffer)
         return out[self.trimmed:]
+
+    def _note_wake_onset(self, prob: float, audible: bool) -> None:
+        if not audible:
+            self._wake_quiet += 1
+            self._wake_audible = self._wake_confident = 0
+            return
+
+        gap_after_wake = self.frames_seen > WAKE_TAIL_FRAMES and self._wake_quiet >= WAKE_QUIET_FRAMES
+        self._wake_quiet = 0
+        if not (self._wake_audible or gap_after_wake):
+            return
+
+        self._wake_audible += 1
+        if prob >= WAKE_SYLLABLE_CONFIDENCE:
+            self._wake_confident += 1
+        if self._wake_audible >= WAKE_SYLLABLE_FRAMES and self._wake_confident >= 2:
+            self._wake_onset = self.frames_seen - self._wake_audible
 
     def summary(self) -> str:
         """One clause for the turn log: what the gate did."""
