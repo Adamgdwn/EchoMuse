@@ -30,7 +30,7 @@ def _drop_the_stub():
 
 
 def _run_turns(monkeypatch, continues, wake_sound=True, capabilities=("wake_cue",),
-               private=False, follow_up=0):
+               private=False, follow_up=0, wake_trigger="wakeword(0.990)"):
     """
     Run a wake turn through _run_voice_locked, with HA answering each turn's
     continue_conversation from `continues`, and return the controls the Echo
@@ -63,7 +63,7 @@ def _run_turns(monkeypatch, continues, wake_sound=True, capabilities=("wake_cue"
     monkeypatch.setattr(em_controller.em_player, "resume_interrupted", nothing)
 
     asyncio.run(em_turn.run_voice_locked(
-        d, trigger_label="wakeword(0.990)", is_wakeword=True))
+        d, trigger_label=wake_trigger, is_wakeword=True))
     return sent
 
 
@@ -193,7 +193,9 @@ def test_empty_follow_up_reopens_only_for_time_remaining(
 
 
 @pytest.mark.parametrize("answers_retry", [False, True])
-def test_unclear_private_wake_retries_once_with_a_fresh_conversation(monkeypatch, answers_retry):
+@pytest.mark.parametrize("opening_outcome, opening_frames", [("no_speech", 0), ("no_tts", 14)])
+def test_unclear_private_wake_retries_once_with_a_fresh_conversation(
+        monkeypatch, answers_retry, opening_outcome, opening_frames):
     esphome = em_controller.esphome
     observed = []
     observed_prompts = []
@@ -202,7 +204,17 @@ def test_unclear_private_wake_retries_once_with_a_fresh_conversation(monkeypatch
         observed.append((kw["conversation_id"], kw["follow_up_seconds"]))
         trace = kw["trace"]
         if len(observed) == 1:
-            trace.outcome, trace.weak_speech = "no_speech", True
+            trace.outcome, trace.audio_frames = opening_outcome, opening_frames
+            if opening_frames:
+                event = api_pb2.VoiceAssistantEventResponse(
+                    event_type=api_pb2.VoiceAssistantEvent.VOICE_ASSISTANT_ERROR,
+                )
+                event.data.add(name="code", value="stt-no-text-recognized")
+                satellite._trace = trace
+                satellite._handle_voice_event(event)
+                satellite._trace = None
+            else:
+                trace.weak_speech = True
         elif len(observed) == 2 and answers_retry:
             trace.outcome, trace.stt_text, trace.tts_bytes = "ok", "what is a siphon", 320
             satellite._reply_conversation_id = "new-subject"
@@ -216,13 +228,17 @@ def test_unclear_private_wake_retries_once_with_a_fresh_conversation(monkeypatch
         observed_prompts.append((trace.outcome, trace.audio_frames))
         return 8
 
-    satellite = SimpleNamespace(run_esphome_voice_turn=completed_turn, _continue_conversation=False,
-                                oww_model_info=SimpleNamespace(name="Hey Jarvis"))
+    satellite = esphome.EchoMuseSatellite(
+        device_id="dev1", label="Test", mac_address="02:EC:00:00:00:01",
+        oww_model_id="hey_jarvis_v0.1", on_disconnected_cb=lambda *_: None,
+        oww_model_info=SimpleNamespace(name="Hey Jarvis"),
+    )
+    satellite.run_esphome_voice_turn = completed_turn
     monkeypatch.setattr(esphome, "get_server", lambda _: SimpleNamespace(get_satellite=lambda: satellite))
     monkeypatch.setattr(esphome.em_retry_prompt, "async_retry_seconds", prompt)
     controls = _run_turns(monkeypatch, None, private=True, follow_up=15,
-                          capabilities=("wake_cue", "follow_up_wait"))
-    assert observed_prompts == [("no_speech", 0)]
+                          capabilities=("wake_cue", "follow_up_wait"), wake_trigger="wakeword-dev(0.990)")
+    assert observed_prompts == [(opening_outcome, opening_frames)]
     assert observed == ([("", 0), ("", 8), ("new-subject", 15)] if answers_retry else [("", 0), ("", 8)])
     assert controls.count("wake") == int(answers_retry)
     assert [entry for entry in controls if isinstance(entry, int)] == ([8, 15] if answers_retry else [8])

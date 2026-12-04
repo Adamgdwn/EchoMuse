@@ -23,12 +23,20 @@ def retry_input(tmp_path, monkeypatch):
         cancel_event=asyncio.Event(),
         device_id="echo",
     )
-    trace = SimpleNamespace(outcome="no_speech", weak_speech=True, audio_frames=0)
+    trace = SimpleNamespace(
+        outcome="no_speech", weak_speech=True, audio_frames=0, stt_text="", pipeline_error="",
+    )
     return device, trace, pcm
 
 
-def test_retry_plays_the_local_audio_and_grants_a_short_window(retry_input):
+@pytest.mark.parametrize("empty_recognition", [False, True])
+def test_retry_plays_the_local_audio_and_grants_a_short_window(retry_input, empty_recognition):
     device, trace, expected = retry_input
+    if empty_recognition:
+        trace.outcome = "no_tts"
+        trace.audio_frames = 14
+        trace.pipeline_error = "stt-no-text-recognized"
+        trace.weak_speech = False
 
     async def play(chunks):
         got = b"".join([chunk async for chunk in chunks])
@@ -53,6 +61,25 @@ def test_retry_needs_a_fresh_near_miss_and_an_opening_window(retry_input, overri
 
     async def play(chunks):
         pytest.fail("The retry prompt should stay silent")
+
+    assert asyncio.run(em_retry_prompt.async_retry_seconds(device, trace, play)) == 0
+
+
+@pytest.mark.parametrize("code, frames, text", [
+    ("stt-stream-failed", 14, ""),
+    ("stt-no-text-recognized", 0, ""),
+    ("stt-no-text-recognized", 14, "weather"),
+])
+def test_other_pipeline_failures_cannot_trigger_retry(retry_input, code, frames, text):
+    device, trace, _ = retry_input
+    trace.outcome = "no_tts"
+    trace.audio_frames = frames
+    trace.stt_text = text
+    trace.pipeline_error = code
+    trace.weak_speech = False
+
+    async def play(chunks):
+        pytest.fail("This error should stay silent")
 
     assert asyncio.run(em_retry_prompt.async_retry_seconds(device, trace, play)) == 0
 

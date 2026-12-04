@@ -2769,7 +2769,7 @@ async def trigger_voice_turn(
         conversation.satellite = satellite
         conversation.conversation_id = conversation_id
         return False
-    if conversation and trace.weak_speech:
+    if conversation and trigger_label.startswith("wakeword-dev("):
         conversation.retry_opening_seconds = await em_retry_prompt.async_retry_seconds(device, trace, post_turn_play)
     requested = satellite._continue_conversation
     if getattr(device, "active_follow_up_seconds", 0):

@@ -179,10 +179,10 @@ then everything held is sent in order, so Home Assistant gets exactly what it
 would have got, a fraction of a second later. A false wake, or a wake followed
 by silence, sends nothing, and the turn ends quietly at the 5-second backstop. When
 `ECHOMUSE_RETRY_PROMPT_WAV` points to a local 48 kHz mono signed 16-bit WAV
-(up to three seconds), a private wake with two weak speech bursts or a supported
-near-threshold speech frame can play that prompt and reopen the configured follow-up window for up to
-eight seconds. The first attempt sends no speech to Home Assistant. The
-retry starts a fresh conversation.
+(up to three seconds), a private wake can play that prompt when the local gate
+detects weak speech or when Home Assistant receives speech and returns no words.
+The microphone opens for up to eight seconds, within the configured follow-up
+limit. The retry starts a fresh conversation and can happen once per wake.
 This exists because the speech-to-text model does not return nothing for
 non-speech: music under a duck used to come back as "Thank you." and get a
 polite reply to a question nobody asked. Button and follow-up turns get the

@@ -37,7 +37,12 @@ async def _chunks(pcm):
 
 async def async_retry_seconds(device, trace, play) -> int:
     """Speak locally, then allow one fresh listening window if playback succeeded."""
-    if trace.outcome != "no_speech" or not trace.weak_speech or trace.audio_frames:
+    weak_opening = trace.outcome == "no_speech" and trace.weak_speech and not trace.audio_frames
+    empty_recognition = (
+        trace.outcome == "no_tts" and trace.audio_frames > 0 and not trace.stt_text
+        and trace.pipeline_error == "stt-no-text-recognized"
+    )
+    if not (weak_opening or empty_recognition):
         return 0
     timeout = min(getattr(device, "active_follow_up_seconds", 0), RETRY_SECONDS)
     path = os.environ.get(RETRY_PROMPT)
