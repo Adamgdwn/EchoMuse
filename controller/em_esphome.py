@@ -1781,9 +1781,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 f"({preroll_remaining * 80}ms) to skip wake-word tail"
             )
 
-        # Controller-side no-speech timeout (replaces device's 0x05 sentinel,
-        # which only fires when lock_mic=True — a condition P0-1 eliminates).
-        # 5s matches the device's own noSpeechTimeout and Alexa's behaviour.
+        # The controller enforces the no-speech timeout even when the device
+        # sends no timeout sentinel. Follow-ups use their configured window.
         #
         # SNR-relative speech detection (2026-07-06): with the ungated wake
         # stream, frames flow continuously — silence included — so "a frame
@@ -1985,10 +1984,11 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 if gate is None:
                     frames = [payload]
                 else:
+                    settling = gate.follow_up and time.monotonic() - turn_start < em_speechgate.FOLLOW_UP_SETTLE_S
                     prob = await asyncio.get_running_loop().run_in_executor(
                         None, vad.prob, payload)
                     audible = gate.follow_up and not gate.open and _is_speech(payload)
-                    frames = gate.push(payload, prob, audible=audible)
+                    frames = gate.push(payload, prob, audible=audible, settling=settling)
                     if gate.open and not speech_seen:
                         speech_seen = True
                         log.info(f"[{self._log_name}] Speech gate {gate.summary()}, p={prob:.2f}")

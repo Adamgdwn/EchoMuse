@@ -62,6 +62,9 @@ THRESHOLD = 0.5
 # above the room's measured noise floor.
 FOLLOW_UP_THRESHOLD = 0.36
 FOLLOW_UP_FRAMES = 2
+# An isolated speech-like frame can arrive as the mic resumes after playback.
+# Use the same sustained test briefly, including for scores above THRESHOLD.
+FOLLOW_UP_SETTLE_S = 0.6
 
 # Bound on held audio. The no-speech timeout ends a turn after 5s of audio
 # with no speech, so this is only reached if that stops being true; keeping
@@ -99,7 +102,8 @@ class SpeechGate:
         self.opened_at = -1      # frame index that opened it, -1 if never
         self.dropped = 0         # frames pushed out of a full hold
 
-    def push(self, frame: bytes, prob: float, *, audible: bool = False) -> list[bytes]:
+    def push(self, frame: bytes, prob: float, *, audible: bool = False,
+             settling: bool = False) -> list[bytes]:
         """Take one frame and its speech probability; return what may be sent."""
         self.frames_seen += 1
         if self.open:
@@ -108,7 +112,7 @@ class SpeechGate:
         if len(self._held) == self._held.maxlen:
             self.dropped += 1
         self._held.append(frame)
-        if prob < self.threshold:
+        if prob < self.threshold or (self.follow_up and settling):
             if self.follow_up and audible and prob >= FOLLOW_UP_THRESHOLD:
                 self._audible_frames += 1
             else:

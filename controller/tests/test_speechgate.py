@@ -103,6 +103,23 @@ def test_an_inaudible_frame_resets_the_follow_up_gate():
     assert not g.open
 
 
+def test_follow_up_settling_rejects_an_isolated_hit_without_cutting_speech():
+    g = sg.SpeechGate(follow_up=True)
+    fs = _frames(5)
+    assert g.push(fs[0], 0.05, settling=True) == []
+    assert g.push(fs[1], 0.51, audible=True, settling=True) == []
+    assert g.push(fs[2], 0.08, settling=True) == []
+    assert g.push(fs[3], 0.84, audible=True, settling=True) == []
+    assert g.push(fs[4], 0.78, audible=True, settling=True) == fs
+
+
+def test_follow_up_outside_settling_can_open_on_a_single_frame():
+    g = sg.SpeechGate(follow_up=True)
+    fs = _frames(2)
+    assert g.push(fs[0], 0.05, settling=True) == []
+    assert g.push(fs[1], 0.51, settling=False) == fs
+
+
 def test_initial_turn_keeps_the_existing_threshold():
     g = sg.SpeechGate()
     fs = _frames(3)

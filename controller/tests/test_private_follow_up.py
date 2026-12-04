@@ -31,17 +31,17 @@ def test_closing_requires_the_whole_phrase():
     assert not em_turnclock.is_closing_phrase(None, phrase)
 
 
-@pytest.mark.parametrize("follow_up,forwarded", [(0, False), (15, True)])
-def test_a_rejected_audio_burst_keeps_the_private_follow_up_available(monkeypatch, follow_up, forwarded):
+@pytest.mark.parametrize("follow_up,burst_score,forwarded", [(0, 0.05, False), (15, 0.05, True), (15, 0.51, True)])
+def test_a_rejected_audio_burst_keeps_the_private_follow_up_available(monkeypatch, follow_up, burst_score, forwarded):
     """The Dot's gate can close once on residue and reopen for real speech."""
-    noise = b"\x00\x00" * 1280
+    noise = b"\x00\x04" * 1280
     speech = b"\x00\x08" * 1280
     clock = SimpleNamespace(now=0.0)
     monkeypatch.setattr(em_esphome, "time", SimpleNamespace(monotonic=lambda: clock.now))
     monkeypatch.setattr(
         em_esphome.em_speechgate,
         "new_turn",
-        lambda: SimpleNamespace(prob=lambda frame: 0.8 if frame == speech else 0.05),
+        lambda: SimpleNamespace(prob=lambda frame: 0.8 if frame == speech else burst_score),
     )
     timeline = iter([
         (0.30, noise), (1.24, em_esphome.VAD_SENTINEL_END),
