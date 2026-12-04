@@ -1837,8 +1837,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 give_up, why = em_turnclock.no_speech_verdict(
                     now=time.monotonic(), turn_start=turn_start,
                     listening_since=listening_since, speech_seen=speech_seen,
-                    first_audio_grace=(follow_up_seconds + 1 if follow_up_seconds
-                                       else em_turnclock.FIRST_AUDIO_GRACE),
+                    follow_up_seconds=follow_up_seconds,
                 )
                 if give_up:
                     log.info(
@@ -1904,6 +1903,15 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 # VAD sentinel — a string queue item, never audio bytes. (None
                 # accepted defensively: it was the pre-B5 sentinel encoding.)
                 if payload is None or isinstance(payload, str):
+                    if (payload == VAD_SENTINEL_END and gate is not None
+                            and gate.follow_up and not gate.open):
+                        # The device stream stays armed after its end marker.
+                        # No audio reached Assist from this burst, so discard it and
+                        # let a later request start within the original window.
+                        log.info(f"[{self._log_name}] Rejected follow-up burst — still listening")
+                        vad = em_speechgate.new_turn() or vad
+                        gate = em_speechgate.SpeechGate(follow_up=True)
+                        continue
                     if payload == VAD_SENTINEL_TIMEOUT:
                         # No speech was ever detected, but VoiceAssistantRequest
                         # (start=True) was already sent before this fired — HA

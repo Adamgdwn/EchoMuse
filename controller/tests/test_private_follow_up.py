@@ -31,6 +31,49 @@ def test_closing_requires_the_whole_phrase():
     assert not em_turnclock.is_closing_phrase(None, phrase)
 
 
+@pytest.mark.parametrize("follow_up,forwarded", [(0, False), (15, True)])
+def test_a_rejected_audio_burst_keeps_the_private_follow_up_available(monkeypatch, follow_up, forwarded):
+    """The Dot's gate can close once on residue and reopen for real speech."""
+    noise = b"\x00\x00" * 1280
+    speech = b"\x00\x08" * 1280
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(em_esphome, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(
+        em_esphome.em_speechgate,
+        "new_turn",
+        lambda: SimpleNamespace(prob=lambda frame: 0.8 if frame == speech else 0.05),
+    )
+    timeline = iter([
+        (0.30, noise), (1.24, em_esphome.VAD_SENTINEL_END),
+        (6.5, speech), (7.6, em_esphome.VAD_SENTINEL_END),
+    ])
+
+    async def get_frame():
+        clock.now, frame = next(timeline)
+        return frame
+
+    async def lock_beam():
+        pass
+
+    async def stream():
+        satellite = em_esphome.EchoMuseSatellite(
+            device_id="G090LF0000000001", label="Test", mac_address="02:EC:00:00:00:01",
+            oww_model_id="hey_jarvis_v0.1", on_disconnected_cb=lambda *_: None,
+            oww_model_info=None,
+        )
+        sent = []
+        satellite._send_one = sent.append
+        device = SimpleNamespace(
+            voice_queue=SimpleNamespace(get=get_frame), noise_floor=0.0,
+            cancel_event=asyncio.Event(), beam_lock=lock_beam,
+        )
+        await satellite._stream_mic_audio(device, preroll_discard=0, follow_up_seconds=follow_up)
+        assert b"".join(message.data for message in sent) == (speech if forwarded else b"")
+        assert sum(message.end for message in sent) == 1
+
+    asyncio.run(stream())
+
+
 @pytest.mark.parametrize("label,text,outcome,played,requested,enabled,expected", [
     ("wakeword-dev", "what is the forecast", "ok", 320, False, 15, True),
     ("button", "turn on the light", "ok", 320, False, 15, True),

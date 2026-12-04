@@ -75,6 +75,18 @@ def test_limits_are_overridable_for_callers_and_tests():
     assert close is True
 
 
+def test_a_rejected_burst_cannot_shorten_or_restart_a_private_follow_up():
+    for first_frame in (None, 0.3, 14.4):
+        for now, should_close in ((14.9, False), (15.0, True)):
+            closed, why = tc.no_speech_verdict(
+                now=now, turn_start=0.0, listening_since=first_frame,
+                speech_seen=False, follow_up_seconds=15,
+            )
+            assert closed is should_close
+            if should_close:
+                assert "15s follow-up window" in why
+
+
 # ── HA's VAD failing to engage at all (#485) ────────────────────────────────
 #
 # The fault these guard against is not a late endpoint, it is no endpoint:

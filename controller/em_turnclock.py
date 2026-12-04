@@ -19,6 +19,10 @@ actual latency is 6ms) drives TCP retransmission delays of 400-1400ms, and a
 measured 1373ms gap before the first frame shortened a 5s window to 3.6s and
 answered `no_speech` to someone who had spoken clearly. The device had
 captured that audio perfectly and TCP was holding it.
+
+A private follow-up already has a negotiated listening window on the device.
+Rejected bursts can arrive during that window, so the controller keeps the
+original deadline until it accepts speech.
 """
 
 import re
@@ -107,7 +111,7 @@ def tts_wait_seconds(raw, default=TTS_WAIT_DEFAULT, maximum=TTS_WAIT_MAX):
 
 def no_speech_verdict(now, turn_start, listening_since, speech_seen,
                       no_speech_timeout=NO_SPEECH_TIMEOUT,
-                      first_audio_grace=FIRST_AUDIO_GRACE):
+                      first_audio_grace=FIRST_AUDIO_GRACE, follow_up_seconds=0):
     """Should this turn close quietly as a no-speech?
 
     All times are monotonic seconds from the same clock.
@@ -121,6 +125,13 @@ def no_speech_verdict(now, turn_start, listening_since, speech_seen,
     Returns (close, reason); reason is "" when close is False.
     """
     if speech_seen:
+        return False, ""
+
+    # The Dot holds a private follow-up locally. An unaccepted burst can arrive
+    # at any point in the window, so its first frame cannot start a new timer.
+    if follow_up_seconds:
+        if now - turn_start >= follow_up_seconds:
+            return True, f"No speech within the {follow_up_seconds}s follow-up window"
         return False, ""
 
     if listening_since is not None:
