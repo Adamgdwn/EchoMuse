@@ -90,6 +90,11 @@ WAKE_TAIL_FRAMES = 4
 WAKE_QUIET_FRAMES = 3
 WAKE_SYLLABLE_FRAMES = 3
 WAKE_SYLLABLE_CONFIDENCE = 0.32
+RETRY_SYLLABLE_CONFIDENCE = 0.35
+RETRY_PEAK = 0.45
+RETRY_NEAR_THRESHOLD = 0.48
+RETRY_SUPPORT_FRAMES = 5
+RETRY_SUPPORT_CONFIDENCE = 0.30
 
 # 640 samples (40ms) per model call, two per 80ms frame. The frame's
 # probability is their mean, which is how openwakeword's wrapper scores and
@@ -109,6 +114,9 @@ class SpeechGate:
         self.fresh_private_wake = fresh_private_wake and not follow_up
         self._wake_onset = None
         self._wake_quiet = self._wake_audible = self._wake_confident = 0
+        self._retry_quiet = self._retry_adjacent = 0
+        self._retry_votes = deque(maxlen=RETRY_SUPPORT_FRAMES)
+        self._retry_near_threshold = False
         self._audible_frames = 0
         self.opened_on_sustained_speech = False
         self._held: deque[bytes] = deque(maxlen=max(1, int(max_hold_s / FRAME_S)))
@@ -130,8 +138,13 @@ class SpeechGate:
         if len(self._held) == self._held.maxlen:
             self.dropped += 1
         self._held.append(frame)
+        if self.fresh_private_wake and self.frames_seen > WAKE_TAIL_FRAMES and not self._retry_near_threshold:
+            self._retry_votes.append(audible and prob >= RETRY_SUPPORT_CONFIDENCE)
+            self._retry_near_threshold = audible and prob >= RETRY_NEAR_THRESHOLD and sum(self._retry_votes) >= 2
         if self.fresh_private_wake and self._wake_onset is None and self.frames_seen <= WAKE_ONSET_WINDOW_FRAMES:
             self._note_wake_onset(prob, audible)
+        elif self._wake_onset is not None and self._retry_adjacent < 2:
+            self._note_retry_burst(prob, audible)
         if prob < self.threshold or (self.follow_up and settling):
             if self.follow_up and audible and prob >= FOLLOW_UP_THRESHOLD:
                 self._audible_frames += 1
@@ -167,6 +180,23 @@ class SpeechGate:
             self._wake_confident += 1
         if self._wake_audible >= WAKE_SYLLABLE_FRAMES and self._wake_confident >= 2:
             self._wake_onset = self.frames_seen - self._wake_audible
+
+    def _note_retry_burst(self, prob: float, audible: bool) -> None:
+        if not audible:
+            self._retry_quiet += 1
+            self._retry_adjacent = 0
+            return
+        if prob >= RETRY_SYLLABLE_CONFIDENCE and (self._retry_quiet >= WAKE_QUIET_FRAMES or self._retry_adjacent):
+            self._retry_adjacent += 1
+        else:
+            self._retry_adjacent = 0
+        self._retry_quiet = 0
+
+    @property
+    def weak_speech(self) -> bool:
+        """A fresh wake with enough probable speech to ask for a repeat."""
+        separated_bursts = self._retry_adjacent >= 2 and self.peak >= RETRY_PEAK
+        return not self.open and (separated_bursts or self._retry_near_threshold)
 
     def summary(self) -> str:
         """One clause for the turn log: what the gate did."""

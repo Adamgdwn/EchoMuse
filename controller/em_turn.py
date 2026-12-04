@@ -416,7 +416,8 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                 remaining = follow_up_deadline - time.monotonic()
                 retrying_follow_up = (conversation.empty_follow_up and not retrying_follow_up
                                       and configured_seconds and remaining > 0)
-                if (should_continue or retrying_follow_up) and not device.cancel_event.is_set():
+                opening_retry = conversation.retry_opening_seconds
+                if (should_continue or retrying_follow_up or opening_retry) and not device.cancel_event.is_set():
                     if retrying_follow_up:
                         # Firmware accepts whole seconds with a minimum of five.
                         # The controller still closes at the original deadline.
@@ -424,18 +425,10 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                         log.info(f"[{device.device_id}] No text in follow-up — rearming for {remaining:.2f}s")
                     else:
                         log.info(f"[{device.device_id}] Continuing conversation")
-                        follow_up_seconds = configured_seconds
+                        follow_up_seconds = opening_retry or configured_seconds
                         follow_up_deadline = 0.0
-                    # C2 fix: put the mic stream back before looping —
-                    # the finally above just stopped it, and the next
-                    # trigger_voice_turn will read from voice_queue,
-                    # which is fed only while the device stream is
-                    # running. No lock_mic — same ch6 stream as wake.
-                    #
-                    # A private Echo has no wake stream to reuse: the answer
-                    # to a follow-up rides a bounded turn stream, exactly as
-                    # a button press does — the user is expected to speak,
-                    # and it ends at their end of speech.
+                    # Cleanup stopped the previous stream. Private
+                    # follow-ups and retries use one bounded turn stream.
                     if em_wakeword.follow_up_needs_turn_stream(
                             private=device.private_listening,
                             enabled=device.wake_word_enabled):
@@ -447,7 +440,8 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                     else:
                         await device.mic_start()
                     # Wake sound (#1095): the mic is open for an answer, with no wake word said.
-                    if not retrying_follow_up and getattr(device, "wake_sound", False) and device.wake_cue_capable:
+                    if (not (retrying_follow_up or opening_retry)
+                            and getattr(device, "wake_sound", False) and device.wake_cue_capable):
                         await device.play_cue("wake")
                     # Fresh stream starts with the VAD gate closed — the
                     # user must speak again from zero, same onset cost

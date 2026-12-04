@@ -177,7 +177,12 @@ controller runs a small speech detector (Silero, which ships inside the wake
 word package) over the turn's audio and holds it back until it hears speech;
 then everything held is sent in order, so Home Assistant gets exactly what it
 would have got, a fraction of a second later. A false wake, or a wake followed
-by silence, sends nothing, and the turn ends quietly at the 5-second backstop.
+by silence, sends nothing, and the turn ends quietly at the 5-second backstop. When
+`ECHOMUSE_RETRY_PROMPT_WAV` points to a local 48 kHz mono signed 16-bit WAV
+(up to three seconds), a private wake with two weak speech bursts or a supported
+near-threshold speech frame can play that prompt and reopen the configured follow-up window for up to
+eight seconds. The first attempt sends no speech to Home Assistant. The
+retry starts a fresh conversation.
 This exists because the speech-to-text model does not return nothing for
 non-speech: music under a duck used to come back as "Thank you." and get a
 polite reply to a question nobody asked. Button and follow-up turns get the

@@ -96,6 +96,7 @@ import em_oww_metadata
 import em_player
 import em_tasks
 import em_timers
+import em_retry_prompt
 import em_tts_audio
 import em_turn_record
 import em_turnclock
@@ -2060,12 +2061,10 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                         del pcm_buf[:AUDIO_CHUNK]
                         self._send_one(api_pb2.VoiceAssistantAudio(data=chunk))
         finally:
-            # What the gate actually did to this turn. Logged unconditionally
-            # when NS ran, because until now a denoiser chewing speech and a
-            # quiet room were indistinguishable from any log, on either side
-            # — which is why #137 spent nine days on two theories that a
-            # single number would have settled.
+            # Count the near miss locally even when no frames reached Assist.
             if gate is not None and not gate.open:
+                if self._trace:
+                    self._trace.weak_speech = gate.weak_speech
                 log.info(f"[{self._log_name}] Speech gate {gate.summary()}")
             ns_reporter = denoiser if denoiser is not None else ns_reporter
             if ns_reporter is not None:
@@ -2670,6 +2669,7 @@ class VoiceConversation:
     satellite: EchoMuseSatellite | None = None
     conversation_id: str = ""
     empty_follow_up: bool = False
+    retry_opening_seconds: int = 0
 
     def consume(self, satellite: EchoMuseSatellite, trigger: str) -> str:
         continuing = self.satellite is satellite and trigger == "continuation"
@@ -2694,12 +2694,8 @@ async def trigger_voice_turn(
     connection for this device and delegates to
     EchoMuseSatellite.run_esphome_voice_turn().
 
-    preroll_discard: forwarded to run_esphome_voice_turn/_stream_mic_audio.
-    Callers should pass VOICE_PREROLL_DISCARD for wake-word turns and 0 for
-    button or continuation turns — see review C3. Defaults to
-    VOICE_PREROLL_DISCARD for backward compatibility with any caller that
-    doesn't specify it, but em_controller.py's call sites should always pass
-    it explicitly so the choice is visible at the call site.
+    preroll_discard: wake tail frames to trim before streaming. Pass zero
+    for button and follow-up turns and device-trimmed private wake audio.
 
     Returns True if HA requested conversation continuation (continue_conversation
     flag set in INTENT_END) — the controller uses this to re-trigger immediately
@@ -2716,6 +2712,7 @@ async def trigger_voice_turn(
     retry = bool(conversation and conversation.empty_follow_up and trigger_label == "continuation")
     if conversation:
         conversation.empty_follow_up = False
+        conversation.retry_opening_seconds = 0
 
     server = get_server(device.device_id)
     if server is None:
@@ -2765,13 +2762,15 @@ async def trigger_voice_turn(
 
     reply_id = getattr(satellite, "_reply_conversation_id", "")
     satellite._reply_conversation_id = ""
-    if (conversation and trigger_label == "continuation" and follow_up_seconds
+    if (conversation and conversation_id and trigger_label == "continuation" and follow_up_seconds
             and trace.outcome == "no_tts" and trace.audio_frames and not trace.stt_text
             and trace.pipeline_error == "stt-no-text-recognized"):
         conversation.empty_follow_up = True
         conversation.satellite = satellite
         conversation.conversation_id = conversation_id
         return False
+    if conversation and trace.weak_speech:
+        conversation.retry_opening_seconds = await em_retry_prompt.async_retry_seconds(device, trace, post_turn_play)
     requested = satellite._continue_conversation
     if getattr(device, "active_follow_up_seconds", 0):
         if em_turnclock.is_closing_phrase(trace.stt_text, device.follow_up_close):

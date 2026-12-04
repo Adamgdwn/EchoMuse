@@ -212,3 +212,44 @@ def test_private_wake_does_not_replay_old_sounds_at_a_very_late_confirmation():
         assert wake.push(frame, 0.35 if weak else 0.05, audible=weak) == []
 
     assert wake.push(frames[-1], 0.60, audible=True) == frames[34:]
+
+
+def test_weak_private_wake_is_retryable_without_releasing_audio():
+    gate = sg.SpeechGate(fresh_private_wake=True)
+    # A weak opening, a pause, and a second weak phrase. Neither reaches the
+    # unchanged speech gate threshold.
+    hits = {8: 0.36, 9: 0.32, 10: 0.47, 11: 0.40, 39: 0.36, 40: 0.39}
+    for index, frame in enumerate(_frames(55)):
+        assert gate.push(frame, hits.get(index, 0.09), audible=index in hits) == []
+    assert gate.weak_speech
+    assert not gate.open
+    assert gate.push(b"confirmed", 0.51, audible=True)
+    assert not gate.weak_speech
+
+
+def test_a_single_burst_or_silence_does_not_request_a_retry():
+    hits = {8: 0.36, 9: 0.32, 10: 0.47, 11: 0.40}
+    for observed in (hits, {}):
+        gate = sg.SpeechGate(fresh_private_wake=True)
+        for index, frame in enumerate(_frames(55)):
+            assert gate.push(frame, observed.get(index, 0.09), audible=index in observed) == []
+        assert not gate.weak_speech
+
+
+def test_near_threshold_frame_needs_another_audible_frame_after_the_wake():
+    for support in (0, 1):
+        private = sg.SpeechGate(fresh_private_wake=True)
+        ordinary = sg.SpeechGate()
+        hits = {10: 0.49, **({8: 0.32} if support else {})}
+        for index, frame in enumerate(_frames(40)):
+            for gate in (private, ordinary):
+                assert gate.push(frame, hits.get(index, 0.10), audible=index in hits) == []
+        assert private.weak_speech == bool(support)
+        assert not ordinary.weak_speech
+
+
+def test_near_threshold_wake_tail_is_not_a_retry_signal():
+    gate = sg.SpeechGate(fresh_private_wake=True)
+    for index, frame in enumerate(_frames(40)):
+        assert gate.push(frame, 0.49 if index < 4 else 0.09, audible=index < 4) == []
+    assert not gate.weak_speech

@@ -60,6 +60,7 @@ class TurnTrace:
     fetch_ms:         int   = -1
     outcome:          str   = ""      # "ok", "no_speech", "cancelled", "barged", "tts_error", "timeout"
     pipeline_error:   str   = ""      # HA error code, used within this turn
+    weak_speech:      bool  = False   # local near-miss evidence, never recorded
     # Wake detection detail (model, score, threshold, noise_floor) popped
     # from device.last_wake at turn start — None for button/continuation
     # turns. Persisted with the turn for threshold tuning and model A/Bs.

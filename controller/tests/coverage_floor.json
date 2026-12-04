@@ -74,6 +74,7 @@
  "em_recordings.py": 95.0,
  "em_release_sig.py": 98.0,
  "em_releases.py": 56.0,
+ "em_retry_prompt.py": 96.0,
  "em_routes_activity.py": 21.0,
  "em_routes_auth.py": 74.0,
  "em_routes_config.py": 36.0,

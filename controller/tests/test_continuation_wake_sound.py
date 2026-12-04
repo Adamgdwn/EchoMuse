@@ -190,3 +190,39 @@ def test_empty_follow_up_reopens_only_for_time_remaining(
             assert observed[3] == ("apollo-thread", 15)  # A real reply starts the next window.
     else:
         assert len(observed) == 2
+
+
+@pytest.mark.parametrize("answers_retry", [False, True])
+def test_unclear_private_wake_retries_once_with_a_fresh_conversation(monkeypatch, answers_retry):
+    esphome = em_controller.esphome
+    observed = []
+    observed_prompts = []
+
+    async def completed_turn(**kw):
+        observed.append((kw["conversation_id"], kw["follow_up_seconds"]))
+        trace = kw["trace"]
+        if len(observed) == 1:
+            trace.outcome, trace.weak_speech = "no_speech", True
+        elif len(observed) == 2 and answers_retry:
+            trace.outcome, trace.stt_text, trace.tts_bytes = "ok", "what is a siphon", 320
+            satellite._reply_conversation_id = "new-subject"
+        elif len(observed) == 2:
+            trace.outcome, trace.audio_frames = "no_tts", 12
+            trace.pipeline_error = "stt-no-text-recognized"
+        else:
+            trace.outcome = "no_speech"
+
+    async def prompt(_device, trace, _play):
+        observed_prompts.append((trace.outcome, trace.audio_frames))
+        return 8
+
+    satellite = SimpleNamespace(run_esphome_voice_turn=completed_turn, _continue_conversation=False,
+                                oww_model_info=SimpleNamespace(name="Hey Jarvis"))
+    monkeypatch.setattr(esphome, "get_server", lambda _: SimpleNamespace(get_satellite=lambda: satellite))
+    monkeypatch.setattr(esphome.em_retry_prompt, "async_retry_seconds", prompt)
+    controls = _run_turns(monkeypatch, None, private=True, follow_up=15,
+                          capabilities=("wake_cue", "follow_up_wait"))
+    assert observed_prompts == [("no_speech", 0)]
+    assert observed == ([("", 0), ("", 8), ("new-subject", 15)] if answers_retry else [("", 0), ("", 8)])
+    assert controls.count("wake") == int(answers_retry)
+    assert [entry for entry in controls if isinstance(entry, int)] == ([8, 15] if answers_retry else [8])
