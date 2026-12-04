@@ -252,7 +252,7 @@ whether or not the controller is reachable.
 2. Under **Follow-up conversation**, enable **Listen again after a reply**. Set **Time to start speaking** to 5–15 seconds and choose a **Closing phrase**. Click **Push config**.
 3. Say the wake word and ask a question. When the reply finishes, the ring shows that the Echo is listening again. Begin your next request within the configured window. The timer starts again after each reply.
 
-If the Echo detects a short burst of sound and the controller rejects it, the rest of the original listening window is still available.
+If the Echo detects a short burst of sound and the controller rejects it, the rest of the original listening window is still available. If Assist receives audio but recognizes no words, the controller can reopen the microphone once for the time remaining in that window.
 
 Say the configured closing phrase to return to wake-word mode. Match the whole phrase and choose wording distinct from device or timer commands. For a Speech-to-Phrase pipeline, add the phrase as a Home Assistant sentence trigger with a short conversation response so the recognizer can transcribe it. Mute or the device's cancel button also closes the active turn. Older firmware and devices with the feature off keep their existing behavior, including follow-ups requested by Home Assistant.
 

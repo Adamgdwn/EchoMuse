@@ -1109,6 +1109,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             message = data.get("message", "")
             log.warning(f"[{self._log_name}] Pipeline error: {code} — {message}")
             self._pipeline_error = True
+            if self._trace is not None:
+                self._trace.pipeline_error = code
             # C1c fix: if the HA pipeline dies mid-STT, _stream_mic_audio may
             # still be running (waiting on the device's own VAD-end sentinel).
             # Unblock it too, not just the TTS waiter — otherwise the mic
@@ -1285,7 +1287,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         trace: "em_turn_record.TurnTrace | None" = None,
         preroll_discard: int = VOICE_PREROLL_DISCARD,
         wake_word_phrase: str = "",
-        follow_up_seconds: int = 0,
+        follow_up_seconds: float = 0,
         conversation_id: str = "",
     ) -> None:
         """
@@ -1666,7 +1668,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
 
     async def _stream_mic_audio(
         self, device, preroll_discard: int = VOICE_PREROLL_DISCARD,
-        follow_up_seconds: int = 0,
+        follow_up_seconds: float = 0,
     ) -> None:
         """
         Pull PCM frames from device.voice_queue and send them to HA as
@@ -1775,7 +1777,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         # from turn start (#139).
         speech_seen = False
         listening_since = None      # monotonic; set when the first real frame lands
-        turn_start = time.monotonic()
+        turn_start = self._trace.t0 if follow_up_seconds and self._trace else time.monotonic()
 
         # Controller endpointing takes over when HA never sends STT_VAD_START.
         # See em_turnclock.ha_vad_stalled_verdict.
@@ -1872,10 +1874,14 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 # milliseconds instead of up to 1s late, without a busy loop.
                 get_task = asyncio.ensure_future(device.voice_queue.get())
                 vad_task = asyncio.ensure_future(self._ha_vad_end.wait())
+                poll_seconds = 1.0
+                if follow_up_seconds and not speech_seen:
+                    remaining = turn_start + follow_up_seconds - time.monotonic()
+                    poll_seconds = min(poll_seconds, max(0.0, remaining))
                 try:
                     done, pending = await asyncio.wait(
                         [get_task, vad_task],
-                        timeout=1.0,
+                        timeout=poll_seconds,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
                 finally:
@@ -2640,6 +2646,7 @@ class VoiceConversation:
 
     satellite: EchoMuseSatellite | None = None
     conversation_id: str = ""
+    empty_follow_up: bool = False
 
     def consume(self, satellite: EchoMuseSatellite, trigger: str) -> str:
         continuing = self.satellite is satellite and trigger == "continuation"
@@ -2654,7 +2661,7 @@ async def trigger_voice_turn(
     post_turn_play,   # async callable(pcm_chunks) -> decoded byte count
     trigger_label: str = "unknown",  # "wakeword(0.522)" or "button" for trace
     preroll_discard: int = VOICE_PREROLL_DISCARD,
-    follow_up_seconds: int = 0,
+    follow_up_seconds: float = 0,
     conversation: VoiceConversation | None = None,
 ) -> bool:
     """
@@ -2683,6 +2690,9 @@ async def trigger_voice_turn(
     # new detection) don't inherit the original wake's score.
     wake_info        = device.last_wake
     device.last_wake = None
+    retry = bool(conversation and conversation.empty_follow_up and trigger_label == "continuation")
+    if conversation:
+        conversation.empty_follow_up = False
 
     server = get_server(device.device_id)
     if server is None:
@@ -2700,6 +2710,8 @@ async def trigger_voice_turn(
             f"cannot start voice turn (HA not connected to this device's port)"
         )
         await em_turn_record.record_dropped_turn(device, trigger_label, wake_info)
+        return False
+    if retry and satellite is not conversation.satellite:
         return False
 
     trace = em_turn_record.TurnTrace(
@@ -2730,6 +2742,13 @@ async def trigger_voice_turn(
 
     reply_id = getattr(satellite, "_reply_conversation_id", "")
     satellite._reply_conversation_id = ""
+    if (conversation and trigger_label == "continuation" and follow_up_seconds
+            and trace.outcome == "no_tts" and trace.audio_frames and not trace.stt_text
+            and trace.pipeline_error == "stt-no-text-recognized"):
+        conversation.empty_follow_up = True
+        conversation.satellite = satellite
+        conversation.conversation_id = conversation_id
+        return False
     requested = satellite._continue_conversation
     if getattr(device, "active_follow_up_seconds", 0):
         if em_turnclock.is_closing_phrase(trace.stt_text, device.follow_up_close):

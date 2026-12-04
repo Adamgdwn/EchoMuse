@@ -9,6 +9,8 @@ Moved out of em_controller (2026-11) with no change to the bodies.
 import asyncio
 import contextlib
 import logging
+import math
+import time
 
 import em_alarm
 import em_barge_watcher
@@ -306,17 +308,26 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
             preroll_discard = em_listen.tail_discard(
                 is_wakeword, session is not None, esphome.VOICE_PREROLL_DISCARD)
             follow_up_seconds = 0
+            follow_up_deadline = 0.0
+            retrying_follow_up = False
             conversation = esphome.VoiceConversation()
             while True:
                 should_continue = False
                 try:
+                    listen_seconds = follow_up_seconds
+                    if follow_up_seconds:
+                        now = time.monotonic()
+                        follow_up_deadline = follow_up_deadline or now + follow_up_seconds
+                        listen_seconds = follow_up_deadline - now
+                        if listen_seconds <= 0:
+                            break
                     should_continue = await esphome.trigger_voice_turn(
                         device=device,
                         on_thinking=on_thinking_esphome,
                         post_turn_play=post_turn_play_esphome,
                         trigger_label=turn_label,
                         preroll_discard=preroll_discard,
-                        follow_up_seconds=follow_up_seconds,
+                        follow_up_seconds=listen_seconds,
                         conversation=conversation,
                     )
                 finally:
@@ -386,6 +397,8 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                     await em_leds.leds_listening(device)
                     await em_device.push_device_state(device)
                     follow_up_seconds = 0
+                    follow_up_deadline = 0.0
+                    retrying_follow_up = False
                     turn_label      = "barge-in"
                     # A barge-in the Echo heard itself opened a session
                     # (_private_barge), which starts after the wake word.
@@ -399,9 +412,20 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                     playback_started = asyncio.Event()
                     continue
 
-                if should_continue and not device.cancel_event.is_set():
-                    log.info(f"[{device.device_id}] Continuing conversation")
-                    follow_up_seconds = getattr(device, "active_follow_up_seconds", 0)
+                configured_seconds = getattr(device, "active_follow_up_seconds", 0)
+                remaining = follow_up_deadline - time.monotonic()
+                retrying_follow_up = (conversation.empty_follow_up and not retrying_follow_up
+                                      and configured_seconds and remaining > 0)
+                if (should_continue or retrying_follow_up) and not device.cancel_event.is_set():
+                    if retrying_follow_up:
+                        # Firmware accepts whole seconds with a minimum of five.
+                        # The controller still closes at the original deadline.
+                        follow_up_seconds = max(5, math.ceil(remaining))
+                        log.info(f"[{device.device_id}] No text in follow-up — rearming for {remaining:.2f}s")
+                    else:
+                        log.info(f"[{device.device_id}] Continuing conversation")
+                        follow_up_seconds = configured_seconds
+                        follow_up_deadline = 0.0
                     # C2 fix: put the mic stream back before looping —
                     # the finally above just stopped it, and the next
                     # trigger_voice_turn will read from voice_queue,
@@ -423,7 +447,7 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                     else:
                         await device.mic_start()
                     # Wake sound (#1095): the mic is open for an answer, with no wake word said.
-                    if getattr(device, "wake_sound", False) and device.wake_cue_capable:
+                    if not retrying_follow_up and getattr(device, "wake_sound", False) and device.wake_cue_capable:
                         await device.play_cue("wake")
                     # Fresh stream starts with the VAD gate closed — the
                     # user must speak again from zero, same onset cost
