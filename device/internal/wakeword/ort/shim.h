@@ -333,6 +333,50 @@ static char *em_vad_run(em_model *m, const float *x, size_t n,
 	return err;
 }
 
+/* One 32ms Silero v6 step with a 4ms prefix and a combined recurrent state. */
+#define EM_FOLLOW_UP_INPUT 576
+#define EM_FOLLOW_UP_STATE 256
+static char *em_follow_up_vad_run(em_model *m, const float *x,
+                                 float *state, float *prob) {
+	const OrtApi *api = m->api;
+	if (!api || !m->sess) return em_dup("model is closed");
+
+	OrtMemoryInfo *memory = NULL;
+	char *err = em_err(api, api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &memory));
+	if (err) return err;
+
+	int64_t sr = 16000;
+	const int64_t audio_shape[] = {1, EM_FOLLOW_UP_INPUT};
+	const int64_t state_shape[] = {2, 1, 128};
+	OrtValue *in[3] = {NULL, NULL, NULL};
+	err = em_err(api, api->CreateTensorWithDataAsOrtValue(memory, (void *)x,
+		EM_FOLLOW_UP_INPUT * sizeof(float), audio_shape, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &in[0]));
+	if (!err) err = em_err(api, api->CreateTensorWithDataAsOrtValue(memory, &sr,
+		sizeof(sr), NULL, 0, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, &in[1]));
+	if (!err) err = em_err(api, api->CreateTensorWithDataAsOrtValue(memory, state,
+		EM_FOLLOW_UP_STATE * sizeof(float), state_shape, 3, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &in[2]));
+	api->ReleaseMemoryInfo(memory);
+
+	static const char *in_names[] = {"input", "sr", "state"};
+	static const char *out_names[] = {"output", "stateN"};
+	OrtValue *out[2] = {NULL, NULL};
+	if (!err) err = em_err(api, api->Run(m->sess, NULL, in_names,
+		(const OrtValue *const *)in, 3, out_names, 2, out));
+	for (int i = 0; i < 3; i++)
+		if (in[i]) api->ReleaseValue(in[i]);
+
+	float *score = NULL, *next = NULL;
+	if (!err) err = em_err(api, api->GetTensorMutableData(out[0], (void **)&score));
+	if (!err) err = em_err(api, api->GetTensorMutableData(out[1], (void **)&next));
+	if (!err) {
+		*prob = score[0];
+		memcpy(state, next, EM_FOLLOW_UP_STATE * sizeof(float));
+	}
+	for (int i = 0; i < 2; i++)
+		if (out[i]) api->ReleaseValue(out[i]);
+	return err;
+}
+
 /*
  * The streaming embedding model (#893): openWakeWord's embedding rewritten by
  * controller/tools/oww_stream.py to take the 8 mel frames that are new and

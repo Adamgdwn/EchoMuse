@@ -316,6 +316,8 @@ type DataClient struct {
 	vadMu           sync.Mutex
 	vad             *ort.VAD
 	vadErr          string
+	followUpVAD     *ort.FollowUpVAD
+	followUpVADErr  string
 }
 
 // NewDataClient wires the mic/speaker pipeline. canceller is the shared AEC
@@ -1232,6 +1234,10 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 	} else {
 		go d.loadSilero()
 	}
+	var supplemental *followUpGate
+	if followUp > 0 && speechDet != nil {
+		supplemental = d.newFollowUpGate()
+	}
 
 	ch := d.mic.Subscribe()
 	defer d.mic.Unsubscribe(ch)
@@ -1241,6 +1247,7 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 	speechCount := 0
 	silenceCount := 0
 	active := false
+	supplementalOpened := false
 	everActive := false // true once active has been true at least once this turn
 	buf := make([]byte, 0, vadOwwChunkBytes*4)
 	prerollMs := prerollBudgetMs
@@ -1533,11 +1540,20 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 			rms := vadPeriodRMS(mono)
 			speech := rms >= threshold*gainLin
 			if speechDet != nil {
-				if p, err := speechDet.Prob(monoFloat(mono, speechGain)); err != nil {
+				detectorAudio := monoFloat(mono, speechGain)
+				if p, err := speechDet.Prob(detectorAudio); err != nil {
 					log.Printf("[data] speech gate: %v — RMS threshold for the rest of this turn", err)
 					speechDet = nil
 				} else {
 					speech = speechGate.isSpeech(p, speech)
+					if supplemental != nil && (!active || supplementalOpened) {
+						confirmed := supplemental.confirms(detectorAudio, rms, threshold*gainLin)
+						if confirmed && !speech && !active {
+							supplementalOpened = true
+							log.Printf("[data] Speech gate: supplemental follow-up, RMS %.5f", rms)
+						}
+						speech = speech || confirmed
+					}
 					if speech && !active && speechGate.quietPeriods == followUpSpeechPeriods {
 						log.Printf("[data] Speech gate: sustained follow-up speech p=%.2f rms=%.5f", p, rms)
 					}
@@ -1692,6 +1708,7 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 					silenceCount++
 					if silenceCount >= silenceMax {
 						active = false
+						supplementalOpened = false
 						silenceCount = 0
 						if len(buf) > 0 {
 							pad := make([]byte, vadOwwChunkBytes-len(buf)%vadOwwChunkBytes)

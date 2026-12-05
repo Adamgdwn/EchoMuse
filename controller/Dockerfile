@@ -20,6 +20,13 @@ RUN pip install --no-cache-dir --root-user-action=ignore onnx==1.20.1 numpy==2.3
     echo "a35ebf52fd3ce5f1469b2a36158dba761bc47b973ea3382b3186ca15b1f5af28  /tmp/in.onnx" | sha256sum -c - && \
     python /tmp/silero_typed.py /tmp/in.onnx /silero_vad.onnx && \
     echo "da5e8a9c9c07981b907e8affe5497fe604958c51b67bff07231778d701d164d0  /silero_vad.onnx" | sha256sum -c -
+# Silero v6 supplements follow-ups. The 16 kHz export has no conditional
+# subgraphs and uses a separate asset so the original gate remains available.
+# hadolint ignore=DL4006
+RUN python -c "import urllib.request as u; base = 'https://raw.githubusercontent.com/snakers4/silero-vad/63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01/'; u.urlretrieve(base + 'src/silero_vad/data/silero_vad_16k_op15.onnx', '/tmp/follow_up.onnx'); u.urlretrieve(base + 'LICENSE', '/silero_follow_up.LICENSE')" && \
+    echo "59892301a48e373121ff29ef512598b4e5ff7ebba1a461e05d490fb3c21b354b  /tmp/follow_up.onnx" | sha256sum -c - && \
+    python /tmp/silero_typed.py /tmp/follow_up.onnx /silero_follow_up.onnx && \
+    echo "14bc802cecc3f3aed46014d6d07b230d6d3b9f8f358829c5ec82e01f0a9d8ba1  /silero_follow_up.onnx" | sha256sum -c -
 
 # openWakeWord's embedding model rewritten to take only the 8 mel frames that
 # are new per call (tools/oww_stream.py, #893): identical embeddings for about
@@ -165,6 +172,8 @@ RUN mkdir -p /app/models/oww_runtime && \
     python -c "import zipfile, shutil; z = zipfile.ZipFile('/tmp/ort.aar'); shutil.copyfileobj(z.open('jni/armeabi-v7a/libonnxruntime.so'), open('/app/models/oww_runtime/libonnxruntime.so', 'wb'))" && \
     rm /tmp/ort.aar
 COPY --from=silero /silero_vad.onnx /app/models/oww_runtime/silero_vad.onnx
+COPY --from=silero /silero_follow_up.onnx /silero_follow_up.LICENSE /app/models/oww_runtime/
+ENV SPEECH_FOLLOW_UP_MODEL=/app/models/oww_runtime/silero_follow_up.onnx
 # The streaming embedding model, and a check that the stock model beside it in
 # the openwakeword package is the one it was made from. A device verifies the
 # pair itself and falls back to the stock model if they disagree, so a

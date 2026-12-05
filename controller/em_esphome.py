@@ -1809,22 +1809,10 @@ class EchoMuseSatellite(SatelliteServerProtocol):
 
         # Hold audio until Silero confirms speech. When the model is missing,
         # stream ungated and use the existing RMS check.
-        vad = em_speechgate.new_turn()
-        gate = (
-            em_speechgate.SpeechGate(
-                follow_up=bool(follow_up_seconds),
-                fresh_private_wake=bool(self._trace and self._trace.trigger.startswith("wakeword-dev(")),
-            )
-            if vad is not None else None
+        vad, gate = await em_speechgate.new_gated_turn(
+            follow_up=bool(follow_up_seconds),
+            fresh_private_wake=bool(self._trace and self._trace.trigger.startswith("wakeword-dev(")),
         )
-
-        def _is_speech(chunk: bytes) -> bool:
-            samples = np.frombuffer(chunk, dtype=np.int16)
-            if samples.size == 0:
-                return False
-            rms = float(np.sqrt(np.mean((samples.astype(np.float64) / 32768.0) ** 2)))
-            floor = getattr(device, "noise_floor", 0.0)
-            return rms >= max(3.0 * floor, 0.004)
 
         try:
             while True:
@@ -1938,8 +1926,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                         # No audio reached Assist from this burst, so discard it and
                         # let a later request start within the original window.
                         log.info(f"[{self._log_name}] Rejected follow-up burst — still listening")
-                        vad = em_speechgate.new_turn() or vad
-                        gate = em_speechgate.SpeechGate(follow_up=True)
+                        vad, gate = await em_speechgate.new_gated_turn(follow_up=True, fallback=vad)
                         continue
                     if payload == VAD_SENTINEL_TIMEOUT:
                         # No speech was ever detected, but VoiceAssistantRequest
@@ -1986,10 +1973,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     frames = [payload]
                 else:
                     settling = gate.follow_up and time.monotonic() - turn_start < em_speechgate.FOLLOW_UP_SETTLE_S
-                    prob = await asyncio.get_running_loop().run_in_executor(
-                        None, vad.prob, payload)
-                    audible = (gate.follow_up or gate.fresh_private_wake) and not gate.open and _is_speech(payload)
-                    frames = gate.push(payload, prob, audible=audible, settling=settling)
+                    prob, frames = await gate.process(vad, payload, getattr(device, "noise_floor", 0.0),
+                                                      settling=settling)
                     if gate.open and not speech_seen:
                         speech_seen = True
                         log.info(f"[{self._log_name}] Speech gate {gate.summary()}, p={prob:.2f}")
@@ -1998,7 +1983,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     # Every frame, not just until the first hit: the controller's
                     # own endpoint needs to know when speech LAST was, not only
                     # that it once happened.
-                    if _is_speech(payload):
+                    if em_speechgate.is_audible_frame(payload, getattr(device, "noise_floor", 0.0)):
                         now = time.monotonic()
                         last_speech_at = now
                         if first_speech_at is None:

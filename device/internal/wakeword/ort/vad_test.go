@@ -45,6 +45,39 @@ func TestVADMatchesPython(t *testing.T) {
 	}
 }
 
+func TestFollowUpVADMatchesPython(t *testing.T) {
+	lib, path := os.Getenv("EM_ORT_LIB"), os.Getenv("EM_FOLLOW_UP_VAD_MODEL")
+	if lib == "" || path == "" {
+		t.Skip("set EM_ORT_LIB and EM_FOLLOW_UP_VAD_MODEL to run the follow-up VAD test")
+	}
+	rt, err := ort.Open(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := rt.NewFollowUpVAD(path, ort.DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer model.Close()
+
+	audio, _ := LoadVADFixture(t, "../testdata")
+	want := map[int]float32{0: 0.1747383, 1: 0.0715121, 10: 0.0225691, 43: 0.9872907, 124: 0.0122052}
+	stream := model.Stream()
+	for start := 0; start+ort.FollowUpVADChunk <= len(audio); start += ort.FollowUpVADChunk {
+		p, err := stream.Prob(audio[start : start+ort.FollowUpVADChunk])
+		if err != nil {
+			t.Fatal(err)
+		}
+		index := start / ort.FollowUpVADChunk
+		if expected, ok := want[index]; ok && math.Abs(float64(p-expected)) > 1e-3 {
+			t.Errorf("chunk %d: %.5f, Python %.5f", index, p, expected)
+		}
+	}
+	if p, err := model.Stream().Prob(audio[:ort.FollowUpVADChunk]); err != nil || math.Abs(float64(p-want[0])) > 1e-3 {
+		t.Fatalf("new stream: %.5f, %v", p, err)
+	}
+}
+
 // LoadVADFixture reads testdata/vad_fixture.{pcm,json} as float samples and
 // Python's per-frame probabilities.
 func LoadVADFixture(t *testing.T, dir string) ([]float32, []float32) {

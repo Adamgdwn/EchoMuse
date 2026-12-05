@@ -175,8 +175,8 @@ loud lounge get equally sensible behaviour with zero tuning.
 **Nothing reaches Home Assistant until somebody is actually speaking.** The
 controller runs a small speech detector (Silero, which ships inside the wake
 word package) over the turn's audio and holds it back until it hears speech;
-then everything held is sent in order, so Home Assistant gets exactly what it
-would have got, a fraction of a second later. A false wake, or a wake followed
+then it sends a short lead from the held audio in order before continuing.
+A false wake, or a wake followed
 by silence, sends nothing, and the turn ends quietly at the 5-second backstop. When
 `ECHOMUSE_RETRY_PROMPT_WAV` points to a local 48 kHz mono signed 16-bit WAV
 (up to three seconds), a private wake can play that prompt when the local gate
@@ -188,6 +188,18 @@ non-speech: music under a duck used to come back as "Thank you." and get a
 polite reply to a question nobody asked. Button and follow-up turns get the
 same model on the Dot itself, once the controller has installed it with the
 wake word files.
+
+Controller images built with the supplemental Silero model can use it during
+follow-ups. The device and controller look for consecutive speech scores and a
+signal above the measured room level. The original detector keeps running. A
+missing supplemental model leaves the original speech gate available. The
+controller image includes the model and its licence. Controllers running from
+source can set `SPEECH_FOLLOW_UP_MODEL` to the prepared model path.
+
+For an on-device wake, `SPEECH_FRESH_AGREEMENT=1` also lets the controller
+confirm an opening when both detectors report speech. Set this on the
+controller process. Fresh-wake confirmation is disabled by default. Unset
+the variable and restart the controller to restore the usual opening behavior.
 
 **There is a second backstop, for when that detector never starts at all.**
 Home Assistant needs to hear about a third of a second of speech it is

@@ -67,6 +67,7 @@ RUNTIME_DIR = os.environ.get("EM_OWW_RUNTIME_DIR") or "/app/models/oww_runtime"
 # copy crashes ORT on the Echo, so it must never be sourced from the package.
 # Optional — a device without it gates on RMS exactly as before.
 VAD_NAME = "silero_vad.onnx"
+FOLLOW_UP_VAD_NAME = "silero_follow_up.onnx"
 
 # The embedding model rewritten to take only the mel frames that are new
 # (tools/oww_stream.py, #893): the same embeddings for about a third of the
@@ -255,6 +256,10 @@ def desired_assets(models: list[str],
                 f"{VAD_NAME} is not in this controller image — devices keep "
                 f"the RMS speech gate"
             )
+        supplemental_vad = Path(runtime_dir) / FOLLOW_UP_VAD_NAME
+        if supplemental_vad.is_file():
+            assets.append(Asset(FOLLOW_UP_VAD_NAME, supplemental_vad, md5_file(supplemental_vad),
+                                supplemental_vad.stat().st_size, "vad"))
         stream = Path(runtime_dir) / STREAM_NAME
         if stream.is_file():
             assets.append(Asset(STREAM_NAME, stream, md5_file(stream),
@@ -339,7 +344,7 @@ def plan_sync(desired: list[Asset],
     # Extra classifiers already on the device, newest first. Anything that is
     # not a .onnx, or is one of the shared/desired files, is left alone —
     # this deletes only files it positively recognises as evictable.
-    required = set(want) | set(SHARED_NAMES) | {RUNTIME_NAME, VAD_NAME, STREAM_NAME}
+    required = set(want) | set(SHARED_NAMES) | {RUNTIME_NAME, VAD_NAME, FOLLOW_UP_VAD_NAME, STREAM_NAME}
     extras = sorted(
         (n for n in actual if n.endswith(".onnx") and n not in required),
         key=lambda n: actual[n][1],

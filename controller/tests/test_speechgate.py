@@ -24,6 +24,71 @@ def test_holds_everything_below_threshold():
     assert g.peak == 0.03
 
 
+def test_fresh_agreement_is_ignored_during_wake_tail_or_below_legacy_minimum():
+    frames = _frames(sg.WAKE_TAIL_FRAMES + 2)
+    gate = sg.SpeechGate(fresh_private_wake=True)
+    for frame in frames[:sg.WAKE_TAIL_FRAMES]:
+        assert gate.push(frame, 0.49, confirmed_fresh_wake=True) == []
+    assert gate.push(frames[-2], 0.24, confirmed_fresh_wake=True) == []
+    assert gate.push(frames[-1], 0.39, confirmed_fresh_wake=True) == frames
+    assert gate.opened_on_fresh_agreement
+    assert "fresh wake detector agreement" in gate.summary()
+
+
+def test_fresh_agreement_does_not_fill_in_missing_voice_evidence_or_change_follow_ups():
+    gate = sg.SpeechGate(fresh_private_wake=True)
+    for frame in _frames(12):
+        assert gate.push(frame, 0.48) == []
+    for fresh in (sg.SpeechGate(), sg.SpeechGate(follow_up=True)):
+        for frame in _frames(6):
+            assert fresh.push(frame, 0.39, confirmed_fresh_wake=True) == []
+    assert gate.push(b"ordinary", 0.55)
+    assert not gate.opened_on_fresh_agreement
+
+
+def test_supplemental_confirmation_only_releases_settled_follow_up_audio():
+    frames = _frames(3)
+    wake = sg.SpeechGate(fresh_private_wake=True)
+    assert wake.push(frames[0], 0.2, confirmed_follow_up=True) == []
+    follow_up = sg.SpeechGate(follow_up=True)
+    assert follow_up.push(frames[0], 0.2, settling=True, confirmed_follow_up=True) == []
+    assert follow_up.push(frames[1], 0.2, confirmed_follow_up=True) == frames[:2]
+    assert follow_up.push(frames[2], 0.0) == frames[2:]
+    assert follow_up.opened_on_follow_up_model
+
+
+def test_follow_up_model_carries_chunk_boundaries_and_requires_audible_speech():
+    class Session:
+        def __init__(self):
+            self.inputs = []
+
+        def run(self, _, feeds):
+            self.inputs.append(feeds["input"].copy())
+            return np.array([[0.9]]), feeds["state"]
+
+    session = Session()
+    scorer = sg.FollowUpSilero(session)
+    frame = (np.arange(1280, dtype="<i2") + 400).tobytes()
+    assert not scorer.confirms(frame, 0.005)
+    assert scorer.confirms(frame, 0.005)
+    assert len(session.inputs) == 5
+    assert session.inputs[0].shape == (1, 576)
+    assert not np.any(session.inputs[0][0, :64])
+    np.testing.assert_equal(session.inputs[1][0, :64], session.inputs[0][0, -64:])
+    assert not sg.FollowUpSilero(Session()).confirms(bytes(4096), 0.005)
+
+
+def test_follow_up_model_inference_failure_preserves_ordinary_gate():
+    class FailedSession:
+        def run(self, _, feeds):
+            raise RuntimeError("missing tensor")
+
+    scorer = sg.FollowUpSilero(FailedSession())
+    assert not scorer.confirms(bytes(2560), 0.005)
+    assert not scorer.confirms(bytes(2560), 0.005)
+    assert sg.SpeechGate(follow_up=True).push(b"ordinary", 0.8) == [b"ordinary"]
+
+
 def test_opening_releases_the_held_stream_in_order_then_passes_through():
     g = sg.SpeechGate(threshold=0.5)
     fs = _frames(6)

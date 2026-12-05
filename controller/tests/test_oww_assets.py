@@ -460,6 +460,21 @@ def test_the_vad_model_ships_from_the_image_not_the_package(tmp_path):
     assert vad.kind == "vad" and vad.source == tmp_path / A.VAD_NAME
 
 
+def test_supplemental_follow_up_model_is_optional_and_never_pruned(tmp_path):
+    (tmp_path / A.RUNTIME_NAME).write_bytes(b"rt")
+    (tmp_path / A.VAD_NAME).write_bytes(b"vad")
+    original, problems = A.desired_assets([], runtime_dir=tmp_path, include_stock=False)
+    assert not any(A.FOLLOW_UP_VAD_NAME in problem for problem in problems)
+    custom = tmp_path / A.FOLLOW_UP_VAD_NAME
+    custom.write_bytes(b"follow-up vad")
+    updated, _ = A.desired_assets([], runtime_dir=tmp_path, include_stock=False)
+    model = next(a for a in updated if a.name == A.FOLLOW_UP_VAD_NAME)
+    assert model.kind == "vad" and model.source == custom
+
+    actual = {model.name: (model.md5, NOW - 999_999)}
+    assert model.name not in A.plan_sync(original, actual, slots=0).prune
+
+
 def test_vad_name_matches_what_the_device_opens():
     from pathlib import Path
     go = (Path(__file__).resolve().parents[2]
